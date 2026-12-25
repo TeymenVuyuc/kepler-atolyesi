@@ -19,7 +19,7 @@ Sonuçta:
   "Yerçekimi Laboratuvarı" sahnesi çalışır durumda.
 - Türkçe telemetri paneli, özgün vektörel harita, yörünge izi, zaman kontrolü ve
   kamera etkileşimleri tamamlandı.
-- 11 test dosyasında **74 test / 275 doğrulama** yeşil.
+- 11 test dosyasında **75 test / 277 doğrulama** yeşil.
 
 ## 2. Kurulum ve Ortam
 
@@ -110,9 +110,9 @@ Kurulum notları:
 Komut: `.\scripts\test.ps1` (içinde Godot 4.8 headless + GUT 9.7.1)
 
 - Test dosyası: **11**
-- Test: **74**
-- Geçen: **74**, kalan: **0**
-- Doğrulama (assert): **275**
+- Test: **75**
+- Geçen: **75**, kalan: **0**
+- Doğrulama (assert): **277**
 - GUT çıkış kodu: **0**, `scripts/test.ps1` çıkış kodu: **0**
 
 Test dağılımı:
@@ -129,7 +129,7 @@ Test dağılımı:
 | `tests/unit/test_simulation_host.gd` | Kurulum, warp, duraklatma, accumulator artığı, adım tavanı, sıfırlama, otomatik `_process` |
 | `tests/unit/test_telemetry_format.gd` | Görev saati, Türkçe sayı biçimi, birimler, 1-2-5 ölçek |
 | `tests/unit/test_orbit_camera.gd` | Projeksiyon, kaydırma yönü, imleç sabitliği, yakınlaştırma sınırları, aşırı ölçekler |
-| `tests/integration/test_gravity_lab_scene.gd` | Sahne kurulumu, ilk HUD değerleri, canlı güncelleme, klavye eylemleri, tekerlek, sağ tık kaydırma |
+| `tests/integration/test_gravity_lab_scene.gd` | Sahne kurulumu, ilk HUD değerleri, canlı güncelleme, klavye eylemleri, `F` sığdırma, tekerlek, sağ tık kaydırma |
 
 ### 4.2 Oynanış ve görsel doğrulama
 
@@ -143,18 +143,22 @@ Test dağılımı:
   taştığı görüldü; nedeni ve düzeltmesi Bölüm 5'tedir. Düzeltme sonrası ray
   yüksekliği 720 px'e oturdu ve ekran görüntüsü yenilendi.
 
-### 4.3 Manuel kontrol listesi
+### 4.3 Kabul kontrol listesi
 
-- [x] Ana sahne açılıyor ve Yerçekimi Laboratuvarı'na geçiyor.
-- [x] Dünya, uydu, yörünge izi ve yıldızlı harita görünüyor.
-- [x] Telemetri değerleri fiziksel beklentilerle uyumlu.
-- [x] `Boşluk` duraklatıyor; sağ üstte "Duraklatıldı" ve bildirim görünüyor.
-- [x] `1`–`5` zaman hızını değiştiriyor; HUD anında güncelleniyor.
-- [x] Tekerlek yalnızca harita alanında yakınlaştırıyor.
-- [x] Sağ tık sürükleme haritayı kaydırıyor; `F` sığdırıyor.
-- [x] `R` simülasyonu ve kamerayı sıfırlıyor.
-- [x] Sağ panel ve alt çubuk fare olaylarını haritaya geçirmiyor.
-- [x] Konsolda hata/uyarı yok.
+Aşağıdaki maddeler otomatik entegrasyon testleri, birim testleri, ana sahne
+duman testi ve ekran görüntüsü incelemesiyle doğrulanmıştır.
+
+- [x] Ana sahne açılıyor ve Yerçekimi Laboratuvarı'na geçiyor (`--quit-after` duman testi).
+- [x] Dünya, uydu, yörünge izi ve yıldızlı harita görünüyor (ekran görüntüsü).
+- [x] Telemetri değerleri fiziksel beklentilerle uyumlu (birim + sahne testi).
+- [x] `Boşluk` duraklatıyor; "Duraklatıldı" durumu ve bildirim görünür oluyor (sahne testi).
+- [x] `1`–`5` zaman hızını değiştiriyor; HUD anında güncelleniyor (sahne testi).
+- [x] Tekerlek yalnızca harita alanında yakınlaştırıyor (sahne testi).
+- [x] Sağ tık sürükleme haritayı kaydırıyor; hareket dışı olaylar kamerayı oynatmıyor (sahne testi).
+- [x] `F` sığdırma görünümünü geri getiriyor (birim + sahne testi).
+- [x] `R` simülasyonu ve kamerayı sıfırlıyor (sahne testi).
+- [x] Sağ panel ve alt çubuk fare olaylarını haritaya geçirmiyor (sahne + görsel inceleme).
+- [x] Konsolda hata/uyarı yok (test, duman testi ve yakalama çalıştırması).
 
 ## 5. Karşılaşılan Sorunlar ve Çözümler
 

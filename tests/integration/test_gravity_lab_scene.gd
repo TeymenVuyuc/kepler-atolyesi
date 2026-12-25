@@ -100,6 +100,17 @@ func test_input_actions_reach_the_scene_through_the_input_pipeline() -> void:
 	assert_eq(hud.warp_label.text, "100×")
 
 
+func test_camera_fit_action_restores_scale_and_center_after_zoom_and_pan() -> void:
+	var chart := canvas.chart_rect()
+	canvas.camera.zoom_at(chart.position + chart.size * 0.5, 3.0)
+	canvas.camera.pan_by_pixels(Vector2(70.0, -40.0))
+
+	_push_action("camera_fit")
+
+	assert_almost_eq(canvas.camera.pixels_per_meter, canvas.camera.fit_pixels_per_meter, 1e-18)
+	assert_true(canvas.camera.center_m.equals(Vec2d.zero()))
+
+
 func test_mouse_wheel_zooms_inside_chart_but_not_over_rail() -> void:
 	var chart := canvas.chart_rect()
 	var inside := chart.position + chart.size * 0.5

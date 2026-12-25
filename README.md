@@ -21,7 +21,7 @@ Sonraki aşamaya kullanıcı onayı olmadan geçilmez. Ayrıntılı plan:
 - "Yerçekimi Laboratuvarı" sahnesi: Dünya, 12.000 km irtifada dairesel
   yörüngedeki deney uydusu, yörünge izi, yakınlaştırılabilir harita ve Türkçe
   telemetri paneli.
-- 74 GUT testi (275 doğrulama): birim, fizik, senaryo, zaman kontrolü ve sahne
+- 75 GUT testi (277 doğrulama): birim, fizik, senaryo, zaman kontrolü ve sahne
   entegrasyonu.
 
 **Kapsam dışı (sonraki aşamalar):** N-cisim, yörünge elemanları paneli, manevra
