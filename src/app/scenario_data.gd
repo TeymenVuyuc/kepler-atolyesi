@@ -13,12 +13,26 @@ var fixed_dt_s: float = 1.0
 var default_warp: float = 1.0
 var trail_sample_interval_s: float = 30.0
 var fit_radius_m: float = 1.0
+var default_frame: String = "barycenter"
 var bodies: Array[CelestialBodyState] = []
 var vessel_orbits: Array[VesselOrbitDefinition] = []
+var body_styles: Dictionary = {}
 
 
 func focus_body() -> CelestialBodyState:
 	return bodies[0]
+
+
+func frame_options() -> Array[String]:
+	## "barycenter" first, then every body in declaration order.
+	var options: Array[String] = ["barycenter"]
+	for body in bodies:
+		options.append(body.id)
+	return options
+
+
+func visual_style_for_body(body_id: String) -> String:
+	return String(body_styles.get(body_id, "generic"))
 
 
 func build_simulation() -> Simulation:
@@ -40,7 +54,9 @@ func build_simulation() -> Simulation:
 			orbit.id,
 			orbit.display_name,
 			primary.position.add(radial),
-			primary.velocity.add(tangent.scale(circular_speed))
+			primary.velocity.add(tangent.scale(circular_speed)),
+			null,
+			primary.id
 		))
 
 	return Simulation.new(body_states, vessel_states, fixed_dt_s)

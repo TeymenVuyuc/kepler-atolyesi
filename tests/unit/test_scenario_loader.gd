@@ -1,6 +1,10 @@
 extends GutTest
 
 const SCENARIO_PATH := "res://data/scenarios/gravity_lab.json"
+const EARTH_MOON_PATH := "res://data/scenarios/earth_moon_lab.json"
+const EARTH_MOON_DISTANCE_M := 384_400_000.0
+const EARTH_MASS_KG := 5.9722e24
+const MOON_MASS_KG := 7.342e22
 
 
 func _valid_dictionary() -> Dictionary:
@@ -164,9 +168,18 @@ func test_default_warp_must_be_one_of_the_supported_warp_levels() -> void:
 	assert_true(result.error.contains("default_warp"), result.error)
 
 
-func test_non_fixed_bodies_are_rejected_in_phase_one() -> void:
+func test_dynamic_bodies_are_accepted_after_phase_two() -> void:
 	var result := _parse_modified(func(data: Dictionary) -> void:
 		data["bodies"][0]["is_fixed"] = false
+	)
+
+	assert_true(result.is_ok(), result.error)
+	assert_false(result.scenario.build_simulation().bodies[0].is_fixed)
+
+
+func test_non_boolean_is_fixed_is_rejected() -> void:
+	var result := _parse_modified(func(data: Dictionary) -> void:
+		data["bodies"][0]["is_fixed"] = "no"
 	)
 
 	assert_false(result.is_ok())
@@ -178,3 +191,100 @@ func test_fit_radius_covers_the_orbit_with_margin() -> void:
 
 	assert_true(result.is_ok(), result.error)
 	assert_gt(result.scenario.fit_radius_m, 6_371_000.0 + 12_000_000.0)
+	assert_eq(result.scenario.default_frame, "earth")
+	assert_eq(result.scenario.visual_style_for_body("earth"), "earth")
+
+
+func test_visual_style_defaults_to_generic_and_is_validated() -> void:
+	var default_result := ScenarioLoader.parse_text(JSON.stringify(_valid_dictionary()), "test")
+	assert_true(default_result.is_ok(), default_result.error)
+	assert_eq(default_result.scenario.visual_style_for_body("earth"), "generic")
+
+	var moon_result := _parse_modified(func(data: Dictionary) -> void:
+		data["bodies"][0]["visual_style"] = "moon"
+	)
+	assert_true(moon_result.is_ok(), moon_result.error)
+	assert_eq(moon_result.scenario.visual_style_for_body("earth"), "moon")
+
+	var invalid_result := _parse_modified(func(data: Dictionary) -> void:
+		data["bodies"][0]["visual_style"] = "lava"
+	)
+	assert_false(invalid_result.is_ok())
+	assert_true(invalid_result.error.contains("visual_style"), invalid_result.error)
+
+
+func test_default_frame_defaults_to_barycenter_and_accepts_body_ids() -> void:
+	var default_result := ScenarioLoader.parse_text(JSON.stringify(_valid_dictionary()), "test")
+	assert_true(default_result.is_ok(), default_result.error)
+	assert_eq(default_result.scenario.default_frame, "barycenter")
+
+	var body_frame_result := _parse_modified(func(data: Dictionary) -> void:
+		data["default_frame"] = "earth"
+	)
+	assert_true(body_frame_result.is_ok(), body_frame_result.error)
+	assert_eq(body_frame_result.scenario.default_frame, "earth")
+
+	var unknown_result := _parse_modified(func(data: Dictionary) -> void:
+		data["default_frame"] = "mars"
+	)
+	assert_false(unknown_result.is_ok())
+	assert_true(unknown_result.error.contains("default_frame"), unknown_result.error)
+
+
+func test_earth_moon_lab_scenario_loads_with_two_dynamic_bodies() -> void:
+	var result := ScenarioLoader.load_file(EARTH_MOON_PATH)
+
+	assert_true(result.is_ok(), result.error)
+	var scenario := result.scenario
+	assert_eq(scenario.id, "earth_moon_lab")
+	assert_eq(scenario.title, "Dünya–Ay N-Cisim Laboratuvarı")
+	assert_eq(scenario.bodies.size(), 2)
+	assert_eq(scenario.bodies[0].id, "earth")
+	assert_eq(scenario.bodies[1].id, "moon")
+	assert_false(scenario.bodies[0].is_fixed)
+	assert_false(scenario.bodies[1].is_fixed)
+	assert_eq(scenario.visual_style_for_body("earth"), "earth")
+	assert_eq(scenario.visual_style_for_body("moon"), "moon")
+	assert_eq(scenario.default_frame, "barycenter")
+	assert_eq(scenario.frame_options(), ["barycenter", "earth", "moon"])
+	assert_eq(scenario.default_warp, 1000.0)
+	assert_gt(scenario.fit_radius_m, 400_000_000.0)
+
+
+func test_earth_moon_simulation_starts_in_a_zero_momentum_circular_binary() -> void:
+	var result := ScenarioLoader.load_file(EARTH_MOON_PATH)
+	assert_true(result.is_ok(), result.error)
+	var simulation := result.scenario.build_simulation()
+	var earth := simulation.bodies[0]
+	var moon := simulation.bodies[1]
+	var satellite := simulation.vessels[0]
+	var total_mass := EARTH_MASS_KG + MOON_MASS_KG
+	var expected_relative_speed := sqrt(PhysicalConstants.G * total_mass / EARTH_MOON_DISTANCE_M)
+	var moon_from_earth := ReferenceFrames.to_body_centered(
+		FrameState.new(moon.position, moon.velocity), earth
+	)
+
+	assert_lt(simulation.center_of_mass().length(), 1e-3)
+	assert_lt(simulation.center_of_mass_velocity().length(), 1e-9)
+	assert_lt(
+		simulation.total_momentum().length(),
+		simulation.initial_momentum_scale_ns * 1e-12,
+		"residual momentum is limited to double-precision round-off of the JSON data"
+	)
+	assert_lt(simulation.total_energy_j(), 0.0)
+	assert_almost_eq(moon_from_earth.position.length(), EARTH_MOON_DISTANCE_M, 1e-3)
+	assert_almost_eq(
+		moon_from_earth.velocity.length(),
+		expected_relative_speed,
+		expected_relative_speed * 1e-9
+	)
+
+	var satellite_radius := 6_371_000.0 + 12_000_000.0
+	var expected_satellite_speed := sqrt(PhysicalConstants.G * EARTH_MASS_KG / satellite_radius)
+	var satellite_from_earth := ReferenceFrames.to_body_centered(
+		FrameState.new(satellite.position, satellite.velocity), earth
+	)
+	assert_almost_eq(satellite_from_earth.position.length(), satellite_radius, 1e-6)
+	assert_almost_eq(satellite_from_earth.velocity.length(), expected_satellite_speed, 1e-9)
+	assert_almost_eq(satellite_from_earth.position.x, satellite_radius, 1e-6)
+	assert_almost_eq(satellite_from_earth.velocity.y, expected_satellite_speed, 1e-9)

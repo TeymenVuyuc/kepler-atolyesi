@@ -10,6 +10,8 @@ const SUPPORTED_SCHEMA_VERSION := 1
 const WARP_LEVELS: Array[float] = [1.0, 10.0, 100.0, 1000.0, 10000.0]
 const DEFAULT_TRAIL_INTERVAL_S := 30.0
 const FIT_MARGIN := 1.08
+const BARYCENTER_FRAME := "barycenter"
+const ALLOWED_VISUAL_STYLES: Array[String] = ["earth", "moon", "generic"]
 
 
 static func load_file(path: String) -> ScenarioLoadResult:
@@ -80,7 +82,7 @@ static func _parse_root(root: Dictionary, errors: Array[String]) -> ScenarioData
 			if typeof(raw_body) != TYPE_DICTIONARY:
 				errors.append("%s: must be an object" % context)
 			else:
-				var body := _parse_body(raw_body, context, seen_body_ids, errors)
+				var body := _parse_body(raw_body, context, seen_body_ids, scenario.body_styles, errors)
 				if body != null:
 					scenario.bodies.append(body)
 			body_index += 1
@@ -100,6 +102,14 @@ static func _parse_root(root: Dictionary, errors: Array[String]) -> ScenarioData
 				if orbit != null:
 					scenario.vessel_orbits.append(orbit)
 			vessel_index += 1
+
+	var default_frame := _read_optional_string(
+		root, "default_frame", BARYCENTER_FRAME, "scenario", errors
+	)
+	if default_frame != BARYCENTER_FRAME and not seen_body_ids.has(default_frame):
+		errors.append("scenario: 'default_frame' references unknown body '%s'" % default_frame)
+	else:
+		scenario.default_frame = default_frame
 
 	if errors.is_empty():
 		scenario.fit_radius_m = _compute_fit_radius(scenario) * FIT_MARGIN
@@ -145,6 +155,7 @@ static func _parse_body(
 	raw: Dictionary,
 	context: String,
 	seen_ids: Dictionary,
+	body_styles: Dictionary,
 	errors: Array[String]
 ) -> CelestialBodyState:
 	var errors_before := errors.size()
@@ -166,13 +177,18 @@ static func _parse_body(
 		var fixed_value: Variant = raw["is_fixed"]
 		if typeof(fixed_value) != TYPE_BOOL:
 			errors.append("%s: 'is_fixed' must be a boolean" % context)
-		elif not bool(fixed_value):
-			errors.append("%s: dynamic bodies ('is_fixed' = false) are not supported in Phase 1" % context)
 		else:
-			is_fixed = true
+			is_fixed = bool(fixed_value)
+
+	var visual_style := _read_optional_string(raw, "visual_style", "generic", context, errors)
+	if not ALLOWED_VISUAL_STYLES.has(visual_style):
+		errors.append(
+			"%s: 'visual_style' must be one of %s" % [context, str(ALLOWED_VISUAL_STYLES)]
+		)
 
 	if errors.size() > errors_before:
 		return null
+	body_styles[body_id] = visual_style
 	return CelestialBodyState.new(body_id, display_name, mass_kg, radius_m, position, velocity, is_fixed)
 
 
@@ -211,13 +227,18 @@ static func _parse_vessel(
 
 
 static func _compute_fit_radius(scenario: ScenarioData) -> float:
+	## System-view framing radius around the bodies' barycenter. Body-centered
+	## frames compute their own tighter fit in WorldCanvas at runtime.
+	var barycenter := ReferenceFrames.barycenter(scenario.bodies).position
 	var max_radius := 0.0
 	for body in scenario.bodies:
-		max_radius = maxf(max_radius, body.radius_m)
+		max_radius = maxf(max_radius, body.position.distance_to(barycenter) + body.radius_m)
 	for orbit in scenario.vessel_orbits:
 		for body in scenario.bodies:
 			if body.id == orbit.body_id:
-				max_radius = maxf(max_radius, body.radius_m + orbit.altitude_m)
+				var orbit_radius := body.radius_m + orbit.altitude_m
+				var orbit_position := body.position.add(Vec2d.from_polar(orbit_radius, orbit.phase_rad))
+				max_radius = maxf(max_radius, orbit_position.distance_to(barycenter))
 				break
 	return max_radius
 

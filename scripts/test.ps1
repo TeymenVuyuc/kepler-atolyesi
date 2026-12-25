@@ -45,8 +45,9 @@ $exitCode = $LASTEXITCODE
 $text = ($output | Out-String)
 $output | ForEach-Object { $_.ToString() }
 
-if ($exitCode -ne 0 -or $text -notmatch 'All tests passed!' -or $text -notmatch 'Tests\s+[1-9]') {
-    Write-Error "Testler basarisiz veya hic test calismadi (GUT cikis kodu: $exitCode)."
+$hasSkippedScript = $text -match 'Ignoring script' -or $text -match '\[GUT WARNING\]' -or $text -match 'Warnings\s+[1-9]'
+if ($exitCode -ne 0 -or $text -notmatch 'All tests passed!' -or $text -notmatch 'Tests\s+[1-9]' -or $hasSkippedScript) {
+    Write-Error "Testler basarisiz, atlanmis test dosyasi veya uyari var (GUT cikis kodu: $exitCode)."
     exit 1
 }
 

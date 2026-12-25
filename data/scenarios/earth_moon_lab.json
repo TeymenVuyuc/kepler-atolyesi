@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "id": "earth_moon_lab",
+  "title": "Dünya–Ay N-Cisim Laboratuvarı",
+  "summary": "Karşılıklı çekim · 384.400 km Dünya–Ay uzaklığı",
+  "default_frame": "barycenter",
+  "simulation": {
+    "fixed_dt_s": 1.0,
+    "default_warp": 1000.0,
+    "trail_sample_interval_s": 30.0
+  },
+  "bodies": [
+    {
+      "id": "earth",
+      "display_name": "Dünya",
+      "mass_kg": 5.9722e24,
+      "radius_m": 6371000.0,
+      "position_m": [-4668280.176392165, 0.0],
+      "velocity_mps": [0.0, -12.442427805698173],
+      "is_fixed": false,
+      "visual_style": "earth"
+    },
+    {
+      "id": "moon",
+      "display_name": "Ay",
+      "mass_kg": 7.342e22,
+      "radius_m": 1737400.0,
+      "position_m": [379731719.82360786, 0.0],
+      "velocity_mps": [0.0, 1012.1038864231903],
+      "is_fixed": false,
+      "visual_style": "moon"
+    }
+  ],
+  "vessels": [
+    {
+      "id": "satellite",
+      "display_name": "Deney Uydusu",
+      "orbit": {
+        "body": "earth",
+        "altitude_m": 12000000.0,
+        "phase_rad": 0.0
+      }
+    }
+  ]
+}
