@@ -1,9 +1,11 @@
 class_name WorldCanvas
 extends Node2D
-## Immediate-mode map renderer for the Gravity Lab.
+## Immediate-mode map renderer for the simulation labs.
 ##
-## Reads the simulation state and projects it through OrbitCamera. It never
-## mutates physics state; trail points are a presentation-only history.
+## Reads simulation state and projects it through OrbitCamera using the
+## currently selected non-rotating view frame (system barycenter or a body
+## centre). Trails are presentation-only histories stored in that same frame's
+## coordinates, so switching frames clears and restarts them.
 
 const TRAIL_MAX_POINTS := 2048
 const STAR_COUNT := 130
@@ -11,12 +13,32 @@ const FIT_CENTER_Y_OFFSET := 18.0
 const MARGIN_LEFT := 40.0
 const MARGIN_TOP := 82.0
 const MARGIN_BOTTOM := 34.0
+const SYSTEM_FIT_MARGIN := 1.12
+const BODY_FRAME_FIT_MARGIN := 1.08
+const BODY_ONLY_FIT_FACTOR := 3.2
+const MIN_EARTH_VISUAL_RADIUS_PX := 5.0
+const MIN_MOON_VISUAL_RADIUS_PX := 3.5
+const MIN_GENERIC_VISUAL_RADIUS_PX := 4.0
+const EARTH_FULL_DETAIL_RADIUS_PX := 12.0
+const BODY_DETAIL_RADIUS_PX := 16.0
+const VESSEL_ICON_MIN_SEPARATION_PX := 24.0
+const BARYCENTER_FRAME := "barycenter"
+
+const MOON_CRATERS := [
+	Vector3(-0.30, -0.18, 0.16),
+	Vector3(0.22, 0.08, 0.20),
+	Vector3(-0.08, 0.36, 0.12),
+	Vector3(0.40, -0.34, 0.10),
+	Vector3(-0.48, 0.26, 0.09),
+]
 
 var camera: OrbitCamera = OrbitCamera.new()
 var simulation: Simulation = null
 var scenario: ScenarioData = null
+var frame_id: String = BARYCENTER_FRAME
 var trail: Array[Vec2d] = []
 
+var _body_trails: Dictionary = {}
 var _next_trail_step: int = 0
 var _trail_step_interval: int = 30
 var _view_size: Vector2 = Vector2(1280.0, 720.0)
@@ -42,26 +64,86 @@ func _process(_delta: float) -> void:
 func bind_scenario(p_scenario: ScenarioData, p_simulation: Simulation) -> void:
 	scenario = p_scenario
 	simulation = p_simulation
-	trail.clear()
-	_trail_step_interval = maxi(
-		1, int(round(scenario.trail_sample_interval_s / scenario.fixed_dt_s))
-	)
-	_next_trail_step = simulation.step_count + _trail_step_interval
-	if not simulation.vessels.is_empty():
-		trail.append(simulation.vessels[0].position)
+	var options := scenario.frame_options()
+	frame_id = scenario.default_frame if options.has(scenario.default_frame) else BARYCENTER_FRAME
+	_reset_trails()
 	_layout_camera()
 	queue_redraw()
 
 
 func on_steps_executed(_step_count: int) -> void:
-	if simulation == null or simulation.vessels.is_empty():
+	if simulation == null or scenario == null:
 		return
 	if simulation.step_count < _next_trail_step:
 		return
-	trail.append(simulation.vessels[0].position)
-	if trail.size() > TRAIL_MAX_POINTS:
-		trail.pop_front()
+	var origin := _frame_origin()
+	for body in simulation.bodies:
+		if not _should_record_body_trail(body):
+			continue
+		var points: Array = _body_trails.get(body.id, [])
+		points.append(_relative_state(body.position, body.velocity, origin).position)
+		if points.size() > TRAIL_MAX_POINTS:
+			points.pop_front()
+		_body_trails[body.id] = points
+	if not simulation.vessels.is_empty():
+		var vessel := simulation.vessels[0]
+		trail.append(_relative_state(vessel.position, vessel.velocity, origin).position)
+		if trail.size() > TRAIL_MAX_POINTS:
+			trail.pop_front()
 	_next_trail_step = simulation.step_count + _trail_step_interval
+
+
+func current_frame() -> String:
+	return frame_id
+
+
+func frame_options() -> Array[String]:
+	if scenario != null:
+		return scenario.frame_options()
+	var fallback: Array[String] = [BARYCENTER_FRAME]
+	return fallback
+
+
+func frame_label() -> String:
+	if frame_id == BARYCENTER_FRAME:
+		return "Kütle merkezi"
+	var body := _find_body(frame_id)
+	if body == null:
+		return "Kütle merkezi"
+	return "%s merkezli" % body.display_name
+
+
+func cycle_frame() -> String:
+	if scenario == null or simulation == null:
+		return frame_id
+	var options := scenario.frame_options()
+	if options.is_empty():
+		return frame_id
+	var current_index := options.find(frame_id)
+	frame_id = options[(current_index + 1) % options.size()]
+	_reset_trails()
+	_layout_camera()
+	queue_redraw()
+	return frame_id
+
+
+func set_frame(p_frame_id: String) -> bool:
+	if scenario == null or simulation == null:
+		return false
+	if not scenario.frame_options().has(p_frame_id) or p_frame_id == frame_id:
+		return false
+	frame_id = p_frame_id
+	_reset_trails()
+	_layout_camera()
+	queue_redraw()
+	return true
+
+
+func body_trail_point_count(body_id: String) -> int:
+	if not _body_trails.has(body_id):
+		return 0
+	var points: Array = _body_trails[body_id]
+	return points.size()
 
 
 func chart_rect() -> Rect2:
@@ -95,6 +177,81 @@ func _on_viewport_resized() -> void:
 	queue_redraw()
 
 
+func _find_body(body_id: String) -> CelestialBodyState:
+	if simulation == null:
+		return null
+	for body in simulation.bodies:
+		if body.id == body_id:
+			return body
+	return null
+
+
+func _frame_origin() -> FrameState:
+	if simulation == null or simulation.bodies.is_empty():
+		return FrameState.new()
+	if frame_id == BARYCENTER_FRAME:
+		return ReferenceFrames.barycenter(simulation.bodies)
+	var body := _find_body(frame_id)
+	if body == null:
+		return ReferenceFrames.barycenter(simulation.bodies)
+	return ReferenceFrames.at_body(body)
+
+
+func _relative_state(position: Vec2d, velocity: Vec2d, origin: FrameState) -> FrameState:
+	return ReferenceFrames.relative_to(FrameState.new(position, velocity), origin)
+
+
+func _should_record_body_trail(body: CelestialBodyState) -> bool:
+	return not body.is_fixed and frame_id != body.id
+
+
+func _reset_trails() -> void:
+	trail.clear()
+	_body_trails.clear()
+	if simulation == null or scenario == null:
+		return
+	_trail_step_interval = maxi(
+		1, int(round(scenario.trail_sample_interval_s / scenario.fixed_dt_s))
+	)
+	_next_trail_step = simulation.step_count + _trail_step_interval
+	var origin := _frame_origin()
+	for body in simulation.bodies:
+		var points: Array[Vec2d] = []
+		if _should_record_body_trail(body):
+			points.append(_relative_state(body.position, body.velocity, origin).position)
+		_body_trails[body.id] = points
+	if not simulation.vessels.is_empty():
+		var vessel := simulation.vessels[0]
+		trail.append(_relative_state(vessel.position, vessel.velocity, origin).position)
+
+
+func _fit_radius_for_frame() -> float:
+	if simulation == null or simulation.bodies.is_empty():
+		return 1.0
+	if frame_id == BARYCENTER_FRAME:
+		var origin := ReferenceFrames.barycenter(simulation.bodies)
+		var max_radius := 0.0
+		for body in simulation.bodies:
+			var relative := _relative_state(body.position, body.velocity, origin)
+			max_radius = maxf(max_radius, relative.position.length() + body.radius_m)
+		for vessel in simulation.vessels:
+			var relative := _relative_state(vessel.position, vessel.velocity, origin)
+			max_radius = maxf(max_radius, relative.position.length())
+		return maxf(max_radius * SYSTEM_FIT_MARGIN, 1.0)
+
+	var body := _find_body(frame_id)
+	if body == null:
+		return 1.0
+	var orbit_radius := 0.0
+	for orbit in scenario.vessel_orbits:
+		if orbit.body_id == frame_id:
+			orbit_radius = maxf(orbit_radius, body.radius_m + orbit.altitude_m)
+	var fitted_radius := body.radius_m * BODY_ONLY_FIT_FACTOR
+	if orbit_radius > 0.0:
+		fitted_radius = maxf(orbit_radius, body.radius_m * 1.2)
+	return fitted_radius * BODY_FRAME_FIT_MARGIN
+
+
 func _layout_camera() -> void:
 	if scenario == null or simulation == null or simulation.bodies.is_empty():
 		return
@@ -107,9 +264,47 @@ func _layout_camera() -> void:
 		_view_size,
 		view_center,
 		fit_half_extent,
-		simulation.bodies[0].position,
-		scenario.fit_radius_m
+		Vec2d.zero(),
+		_fit_radius_for_frame()
 	)
+
+
+func _is_near_chart(point: Vector2, margin_px: float) -> bool:
+	var chart := chart_rect()
+	return (
+		point.x >= -margin_px and point.x <= chart.size.x + margin_px
+		and point.y >= -margin_px and point.y <= chart.size.y + margin_px
+	)
+
+
+func _visual_radius_px(style: String, true_radius_px: float) -> float:
+	match style:
+		"earth":
+			return maxf(true_radius_px, MIN_EARTH_VISUAL_RADIUS_PX)
+		"moon":
+			return maxf(true_radius_px, MIN_MOON_VISUAL_RADIUS_PX)
+		_:
+			return maxf(true_radius_px, MIN_GENERIC_VISUAL_RADIUS_PX)
+
+
+func _glow_color(style: String) -> Color:
+	match style:
+		"earth":
+			return UiTokens.COLOR_TELEMETRY
+		"moon":
+			return UiTokens.COLOR_MOON_LIGHT
+		_:
+			return UiTokens.COLOR_ACCENT
+
+
+func _trail_color(style: String) -> Color:
+	match style:
+		"earth":
+			return UiTokens.COLOR_TELEMETRY
+		"moon":
+			return UiTokens.COLOR_MOON_LIGHT
+		_:
+			return UiTokens.COLOR_GENERIC_LIGHT
 
 
 func _draw() -> void:
@@ -118,17 +313,47 @@ func _draw() -> void:
 	var chart := chart_rect()
 	_draw_stars(chart)
 	_draw_dot_grid(chart)
-	if simulation == null or simulation.bodies.is_empty():
+	if simulation == null or scenario == null or simulation.bodies.is_empty():
 		return
 
-	var primary := simulation.bodies[0]
-	var primary_px := camera.world_to_screen(primary.position)
-	var primary_radius_px := primary.radius_m * camera.pixels_per_meter
-	_draw_body_glow(primary_px, primary_radius_px)
-	_draw_earth(primary, primary_px, primary_radius_px)
-	_draw_trail()
-	if not simulation.vessels.is_empty():
-		_draw_vessel(primary, simulation.vessels[0], chart)
+	var origin := _frame_origin()
+
+	for body in simulation.bodies:
+		var style := scenario.visual_style_for_body(body.id)
+		var relative := _relative_state(body.position, body.velocity, origin)
+		var center_px := camera.world_to_screen(relative.position)
+		var true_radius_px := body.radius_m * camera.pixels_per_meter
+		var visual_radius_px := _visual_radius_px(style, true_radius_px)
+		if _is_near_chart(center_px, visual_radius_px + 90.0):
+			_draw_body_glow(center_px, visual_radius_px, style)
+
+	_draw_body_trails()
+	_draw_vessel_trail_if_readable()
+
+	for body in simulation.bodies:
+		var style := scenario.visual_style_for_body(body.id)
+		var relative := _relative_state(body.position, body.velocity, origin)
+		var center_px := camera.world_to_screen(relative.position)
+		var true_radius_px := body.radius_m * camera.pixels_per_meter
+		var visual_radius_px := _visual_radius_px(style, true_radius_px)
+		if _is_near_chart(center_px, visual_radius_px + 90.0):
+			_draw_body(body, style, center_px, true_radius_px, visual_radius_px, chart)
+
+	for vessel in simulation.vessels:
+		var primary := _find_body(vessel.primary_body_id)
+		if primary == null:
+			primary = simulation.bodies[0]
+		var primary_relative := _relative_state(primary.position, primary.velocity, origin)
+		var vessel_relative := _relative_state(vessel.position, vessel.velocity, origin)
+		_draw_vessel(
+			primary,
+			vessel,
+			camera.world_to_screen(primary_relative.position),
+			camera.world_to_screen(vessel_relative.position),
+			vessel_relative.velocity,
+			chart
+		)
+
 	_draw_scale_bar(chart)
 
 
@@ -159,23 +384,67 @@ func _draw_dot_grid(chart: Rect2) -> void:
 		x += SPACING
 
 
-func _draw_body_glow(center_px: Vector2, radius_px: float) -> void:
-	if radius_px < 2.0:
+func _draw_body_glow(center_px: Vector2, radius_px: float, style: String) -> void:
+	if radius_px < 1.5:
 		return
+	var glow := _glow_color(style)
+	glow.a = 0.018
 	for layer in range(7, 0, -1):
 		var glow_radius := radius_px + float(layer) * 5.0
-		draw_circle(center_px, glow_radius, Color(UiTokens.COLOR_TELEMETRY, 0.018))
+		draw_circle(center_px, glow_radius, glow)
 
 
-func _draw_earth(body: CelestialBodyState, center_px: Vector2, radius_px: float) -> void:
-	var chart := chart_rect()
-	if radius_px < 1.5:
-		draw_circle(center_px, 2.5, UiTokens.COLOR_TELEMETRY)
+func _draw_body(
+	body: CelestialBodyState,
+	style: String,
+	center_px: Vector2,
+	true_radius_px: float,
+	visual_radius_px: float,
+	chart: Rect2
+) -> void:
+	match style:
+		"earth":
+			if true_radius_px < EARTH_FULL_DETAIL_RADIUS_PX:
+				_draw_earth_simple(center_px, visual_radius_px)
+			else:
+				_draw_earth(center_px, true_radius_px)
+		"moon":
+			_draw_moon(center_px, visual_radius_px, true_radius_px >= BODY_DETAIL_RADIUS_PX)
+		_:
+			_draw_generic_body(center_px, visual_radius_px, true_radius_px >= BODY_DETAIL_RADIUS_PX)
+
+	if _sans_label == null:
 		return
-	if center_px.x + radius_px < 0.0 or center_px.x - radius_px > chart.size.x \
-			or center_px.y + radius_px < 0.0 or center_px.y - radius_px > chart.size.y:
-		return
+	var label := body.display_name
+	var size := 13
+	var text_width := _sans_label.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
+	var label_offset := 24.0 if (
+		style == "earth" and true_radius_px >= EARTH_FULL_DETAIL_RADIUS_PX
+	) else 18.0
+	var label_pos := Vector2(
+		center_px.x - text_width * 0.5,
+		center_px.y + visual_radius_px + label_offset
+	)
+	if label_pos.y < chart.size.y - 66.0:
+		draw_string(
+			_sans_label,
+			label_pos,
+			label,
+			HORIZONTAL_ALIGNMENT_LEFT,
+			-1.0,
+			size,
+			Color(UiTokens.COLOR_TEXT, 0.82)
+		)
 
+
+func _draw_earth_simple(center_px: Vector2, radius_px: float) -> void:
+	draw_circle(center_px, radius_px, UiTokens.COLOR_EARTH_DARK)
+	var highlight_direction := Vector2(-0.46, -0.70).normalized()
+	draw_circle(center_px + highlight_direction * radius_px * 0.16, radius_px * 0.80, UiTokens.COLOR_EARTH_LIGHT)
+	draw_arc(center_px, radius_px, 0.0, TAU, 28, Color(0.66, 0.89, 0.85, 0.62), 1.1, true)
+
+
+func _draw_earth(center_px: Vector2, radius_px: float) -> void:
 	# Base disc and a 24-step lit dome tangent toward the upper-left highlight.
 	draw_circle(center_px, radius_px, UiTokens.COLOR_EARTH_DARK)
 	var light_steps := 24
@@ -207,53 +476,128 @@ func _draw_earth(body: CelestialBodyState, center_px: Vector2, radius_px: float)
 
 	draw_arc(center_px, radius_px, 0.0, TAU, 128, Color(0.66, 0.89, 0.85, 0.58), 1.4, true)
 
-	if radius_px >= 24.0 and _sans_label != null:
-		var label := body.display_name
-		var size := 13
-		var text_width := _sans_label.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
-		var label_pos := Vector2(center_px.x - text_width * 0.5, center_px.y + radius_px + 24.0)
-		if label_pos.y < chart.size.y - 66.0:
-			draw_string(
-				_sans_label,
-				label_pos,
-				label,
-				HORIZONTAL_ALIGNMENT_LEFT,
-				-1.0,
-				size,
-				Color(UiTokens.COLOR_TEXT, 0.82)
+
+func _draw_moon(center_px: Vector2, radius_px: float, with_craters: bool) -> void:
+	draw_circle(center_px, radius_px, UiTokens.COLOR_MOON_DARK)
+	var light_steps := 18
+	for step_index in range(light_steps + 1):
+		var fraction := float(step_index) / float(light_steps)
+		var shift := 0.32 * radius_px * (1.0 - fraction)
+		var disc_radius := radius_px - shift
+		var disc_center := center_px + Vector2(-0.46, -0.70).normalized() * shift
+		var disc_color := UiTokens.COLOR_MOON_DARK.lerp(UiTokens.COLOR_MOON_LIGHT, fraction)
+		draw_circle(disc_center, disc_radius, disc_color)
+
+	if with_craters:
+		for crater in MOON_CRATERS:
+			var crater_data: Vector3 = crater
+			var crater_center := center_px + Vector2(crater_data.x, crater_data.y) * radius_px
+			var crater_radius: float = crater_data.z * radius_px
+			draw_circle(crater_center, crater_radius, Color(UiTokens.COLOR_MOON_CRATER, 0.55))
+			draw_arc(
+				crater_center, crater_radius, 0.0, TAU, 24,
+				Color(UiTokens.COLOR_MOON_LIGHT, 0.30), 1.0, true
 			)
+
+	draw_arc(center_px, radius_px, 0.0, TAU, 72, Color(0.90, 0.88, 0.82, 0.55), 1.2, true)
+
+
+func _draw_generic_body(center_px: Vector2, radius_px: float, with_details: bool) -> void:
+	draw_circle(center_px, radius_px, UiTokens.COLOR_GENERIC_DARK)
+	var light_steps := 16
+	for step_index in range(light_steps + 1):
+		var fraction := float(step_index) / float(light_steps)
+		var shift := 0.30 * radius_px * (1.0 - fraction)
+		var disc_radius := radius_px - shift
+		var disc_center := center_px + Vector2(-0.46, -0.70).normalized() * shift
+		var disc_color := UiTokens.COLOR_GENERIC_DARK.lerp(UiTokens.COLOR_GENERIC_LIGHT, fraction)
+		draw_circle(disc_center, disc_radius, disc_color)
+
+	if with_details:
+		draw_arc(
+			center_px, radius_px * 0.72, 0.2, 2.4, 24,
+			Color(UiTokens.COLOR_INK, 0.22), maxf(1.0, radius_px * 0.05), true
+		)
+
+	draw_arc(center_px, radius_px, 0.0, TAU, 64, Color(0.88, 0.78, 0.60, 0.5), 1.2, true)
+
+
+func _draw_body_trails() -> void:
+	if simulation == null or scenario == null:
+		return
+	for body in simulation.bodies:
+		if not _body_trails.has(body.id):
+			continue
+		var points: Array = _body_trails[body.id]
+		if points.size() < 2:
+			continue
+		var style := scenario.visual_style_for_body(body.id)
+		_draw_trail_points(points, _trail_color(style), 1.6, 0.04, 0.60)
+
+
+func _draw_vessel_trail_if_readable() -> void:
+	# In system view a low orbit collapses into a tiny amber ring around its
+	# primary that reads as clutter rather than a trajectory. Only draw the
+	# vessel trail when its orbit is large enough on screen to be legible.
+	if not simulation.vessels.is_empty():
+		var vessel := simulation.vessels[0]
+		var primary := _find_body(vessel.primary_body_id)
+		if primary != null:
+			var separation_m := vessel.position.distance_to(primary.position)
+			if separation_m * camera.pixels_per_meter < 18.0:
+				return
+	_draw_trail()
 
 
 func _draw_trail() -> void:
-	if trail.size() < 2:
+	_draw_trail_points(trail, UiTokens.COLOR_ACCENT, 2.0, 0.04, 0.88)
+
+
+func _draw_trail_points(points_data: Array, base_color: Color, width: float, alpha_start: float, alpha_end: float) -> void:
+	if points_data.size() < 2:
 		return
 	var points := PackedVector2Array()
 	var colors := PackedColorArray()
-	var last_index := trail.size() - 1
-	for point_index in range(trail.size()):
-		points.append(camera.world_to_screen(trail[point_index]))
+	var last_index := points_data.size() - 1
+	for point_index in range(points_data.size()):
+		var world_point: Vec2d = points_data[point_index]
+		points.append(camera.world_to_screen(world_point))
 		var age := float(point_index) / float(last_index)
 		var eased_age := age * age * (3.0 - 2.0 * age)
-		colors.append(Color(UiTokens.COLOR_ACCENT, lerpf(0.04, 0.88, eased_age)))
-	draw_polyline_colors(points, colors, 2.0, true)
+		colors.append(Color(base_color, lerpf(alpha_start, alpha_end, eased_age)))
+	draw_polyline_colors(points, colors, width, true)
 
 
-func _draw_vessel(primary: CelestialBodyState, vessel: VesselState, chart: Rect2) -> void:
-	var primary_px := camera.world_to_screen(primary.position)
-	var vessel_px := camera.world_to_screen(vessel.position)
-	draw_dashed_line(
-		primary_px,
-		vessel_px,
-		Color(UiTokens.COLOR_TEXT, 0.17),
-		1.0,
-		5.0,
-		true,
-		true
-	)
+func _draw_vessel(
+	_primary: CelestialBodyState,
+	vessel: VesselState,
+	primary_px: Vector2,
+	vessel_px: Vector2,
+	relative_velocity: Vec2d,
+	chart: Rect2
+) -> void:
+	if not _is_near_chart(vessel_px, 80.0):
+		return
+	var separation_px := vessel_px.distance_to(primary_px)
+	if separation_px < VESSEL_ICON_MIN_SEPARATION_PX:
+		# At system scale the vessel sits almost on top of its primary. A small
+		# marker keeps it visible without drawing a misleading icon or label.
+		draw_circle(vessel_px, 2.4, UiTokens.COLOR_TELEMETRY)
+		return
 
-	var velocity := vessel.velocity
-	var heading := atan2(-velocity.y, velocity.x)
-	var marker_radius := 15.0
+	if _is_near_chart(primary_px, 40.0) and separation_px <= maxf(chart.size.x, chart.size.y) * 1.3:
+		draw_dashed_line(
+			primary_px,
+			vessel_px,
+			Color(UiTokens.COLOR_TEXT, 0.17),
+			1.0,
+			5.0,
+			true,
+			true
+		)
+
+	var heading := atan2(-relative_velocity.y, relative_velocity.x)
+	var marker_radius := 14.0
 	draw_arc(vessel_px, marker_radius, 0.0, TAU, 40, Color(UiTokens.COLOR_TELEMETRY, 0.55), 1.2, true)
 
 	# Solar wings perpendicular to velocity, body diamond along velocity.
@@ -294,7 +638,6 @@ func _draw_vessel(primary: CelestialBodyState, vessel: VesselState, chart: Rect2
 	])
 	draw_colored_polygon(body_shape, UiTokens.COLOR_TEXT)
 
-	# Short prograde arrow so heading is readable before the vessel moves far.
 	var arrow_start := _rotated(vessel_px, Vector2(19.0, 0.0), heading)
 	var arrow_end := _rotated(vessel_px, Vector2(38.0, 0.0), heading)
 	draw_line(arrow_start, arrow_end, Color(UiTokens.COLOR_TELEMETRY, 0.72), 1.4, true)
@@ -312,7 +655,7 @@ func _draw_vessel(primary: CelestialBodyState, vessel: VesselState, chart: Rect2
 		var label_pos := vessel_px + Vector2(20.0, -22.0)
 		if label_pos.x + label_size.x > chart.size.x - 16.0:
 			label_pos.x = vessel_px.x - 20.0 - label_size.x
-		if label_pos.y < 58.0:
+		if label_pos.y < 70.0:
 			label_pos.y = vessel_px.y + 34.0
 		draw_string(
 			_sans_label,

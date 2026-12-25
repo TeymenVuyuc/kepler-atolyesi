@@ -41,6 +41,30 @@ func test_warp_multiplier_is_grouped_and_uses_multiplication_sign() -> void:
 	assert_eq(TelemetryFormat.format_warp(10000.0), "10.000×")
 
 
+func test_scientific_format_uses_turkish_decimal_and_explicit_exponent() -> void:
+	assert_eq(TelemetryFormat.format_scientific(0.0), "0")
+	assert_eq(TelemetryFormat.format_scientific(1.2345e-8), "1,23e-8")
+	assert_eq(TelemetryFormat.format_scientific(4579.467), "4,58e+3")
+	assert_eq(TelemetryFormat.format_scientific(-0.0001234), "-1,23e-4")
+	assert_eq(TelemetryFormat.format_scientific(9.996e-3, 2), "1,00e-2")
+
+
+func test_signed_percent_marks_positive_and_negative_drift() -> void:
+	assert_eq(TelemetryFormat.format_signed_percent(0.0, 4), "0,0000 %")
+	assert_eq(TelemetryFormat.format_signed_percent(0.01234, 4), "+0,0123 %")
+	assert_eq(TelemetryFormat.format_signed_percent(-0.5, 4), "-0,5000 %")
+	assert_eq(TelemetryFormat.format_signed_percent(1e-9, 4), "0,0000 %")
+
+
+func test_compact_distance_switches_units_at_sensible_thresholds() -> void:
+	assert_eq(TelemetryFormat.format_compact_distance(0.0), "0,000 m")
+	assert_eq(TelemetryFormat.format_compact_distance(0.0004), "0,000 m")
+	assert_eq(TelemetryFormat.format_compact_distance(0.0012), "0,001 m")
+	assert_eq(TelemetryFormat.format_compact_distance(12.3456), "12,346 m")
+	assert_eq(TelemetryFormat.format_compact_distance(1234.0), "1,234 km")
+	assert_eq(TelemetryFormat.format_compact_distance(1.5e9), "1,50e+6 km")
+
+
 func test_nice_scale_bar_length_uses_1_2_5_steps() -> void:
 	assert_almost_eq(TelemetryFormat.nice_length_m(150.0), 100.0, 1e-9)
 	assert_almost_eq(TelemetryFormat.nice_length_m(3000.0), 2000.0, 1e-9)

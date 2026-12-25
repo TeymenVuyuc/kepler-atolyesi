@@ -25,6 +25,12 @@ const COLOR_EARTH_LIGHT := Color("3d8992")
 const COLOR_EARTH_LAND := Color("5f9580")
 const COLOR_EARTH_LAND_DARK := Color("427669")
 
+const COLOR_MOON_DARK := Color("343d43")
+const COLOR_MOON_LIGHT := Color("b3b0a4")
+const COLOR_MOON_CRATER := Color("59636a")
+const COLOR_GENERIC_DARK := Color("4a3c2a")
+const COLOR_GENERIC_LIGHT := Color("c3914c")
+
 const RAIL_WIDTH := 320.0
 const BOTTOM_BAR_HEIGHT := 56.0
 

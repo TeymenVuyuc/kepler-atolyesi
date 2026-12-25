@@ -1,9 +1,11 @@
 extends Node
-## Scene coordinator for the Phase 1 Gravity Lab. Wires scenario loading, the
-## SimulationHost, the map renderer, HUD, and player input together.
+## Scene coordinator for the simulation labs. The same script drives the
+## Phase 1 single-body Gravity Lab and the Phase 2 Earth-Moon N-body lab; the
+## exported scenario_path selects which JSON scenario is loaded.
 
-const SCENARIO_PATH := "res://data/scenarios/gravity_lab.json"
 const WHEEL_ZOOM_FACTOR := 1.16
+
+@export_file("*.json") var scenario_path: String = "res://data/scenarios/gravity_lab.json"
 
 @onready var host: SimulationHost = $SimulationHost
 @onready var canvas: WorldCanvas = $WorldCanvas
@@ -13,7 +15,7 @@ var _dragging: bool = false
 
 
 func _ready() -> void:
-	var result := ScenarioLoader.load_file(SCENARIO_PATH)
+	var result := ScenarioLoader.load_file(scenario_path)
 	if not result.is_ok():
 		_show_fatal_error(result.error)
 		return
@@ -27,6 +29,14 @@ func _ready() -> void:
 	host.setup_scenario(result.scenario)
 	hud.set_warp(host.warp_multiplier)
 	hud.set_paused(host.paused)
+
+
+func cycle_view_frame() -> String:
+	if host.simulation == null or canvas.scenario == null:
+		return ""
+	canvas.cycle_frame()
+	_update_frame_label()
+	return canvas.current_frame()
 
 
 func _input(event: InputEvent) -> void:
@@ -44,6 +54,10 @@ func _input(event: InputEvent) -> void:
 		return
 	if event.is_action_pressed("camera_fit"):
 		canvas.fit_camera()
+		get_viewport().set_input_as_handled()
+		return
+	if event.is_action_pressed("sim_cycle_frame"):
+		cycle_view_frame()
 		get_viewport().set_input_as_handled()
 		return
 	for warp_index in range(SimulationHost.WARP_LEVELS.size()):
@@ -86,6 +100,7 @@ func _handle_mouse_button(mouse: InputEventMouseButton) -> void:
 func _on_simulation_reset(simulation: Simulation) -> void:
 	_dragging = false
 	canvas.bind_scenario(host.current_scenario(), simulation)
+	_update_frame_label()
 	_refresh_telemetry()
 
 
@@ -102,24 +117,52 @@ func _on_warp_changed(multiplier: float) -> void:
 	hud.set_warp(multiplier)
 
 
+func _update_frame_label() -> void:
+	hud.set_frame_label(canvas.frame_label())
+
+
+func _find_primary_body(simulation: Simulation, vessel: VesselState) -> CelestialBodyState:
+	for body in simulation.bodies:
+		if body.id == vessel.primary_body_id:
+			return body
+	return simulation.bodies[0]
+
+
 func _refresh_telemetry() -> void:
 	var simulation := host.simulation
 	if simulation == null or simulation.vessels.is_empty() or simulation.bodies.is_empty():
 		return
-	var primary := simulation.bodies[0]
 	var vessel := simulation.vessels[0]
+	var primary := _find_primary_body(simulation, vessel)
+	var relative := ReferenceFrames.to_body_centered(
+		FrameState.new(vessel.position, vessel.velocity), primary
+	)
+	var radius_m := relative.position.length()
+	var relative_speed_squared := relative.velocity.length_squared()
+	# HUD telemetry is intentionally expressed relative to the vessel's primary
+	# body: a clean two-body energy that the player can reason about even while
+	# the full N-body simulation integrates every body and perturbation.
+	var primary_relative_energy := (
+		0.5 * relative_speed_squared
+		- PhysicalConstants.G * primary.mass_kg / maxf(radius_m, 1.0)
+	)
 	hud.update_telemetry({
 		"time_s": simulation.time_s,
-		"altitude_m": vessel.altitude_above(primary),
-		"radius_m": vessel.position.distance_to(primary.position),
-		"speed_ms": vessel.speed(),
+		"altitude_m": radius_m - primary.radius_m,
+		"radius_m": radius_m,
+		"speed_ms": sqrt(relative_speed_squared),
 		"gravity_mps2": vessel.acceleration.length(),
-		"specific_energy_j_per_kg": simulation.specific_energy_of(vessel),
+		"specific_energy_j_per_kg": primary_relative_energy,
+	})
+	hud.update_system_diagnostics({
+		"com_drift_m": simulation.center_of_mass_drift_m(),
+		"momentum_relative_error": simulation.linear_momentum_relative_error(),
+		"energy_drift_fraction": simulation.relative_energy_drift(),
 	})
 
 
 func _show_fatal_error(message: String) -> void:
-	push_error("Gravity Lab failed to start: %s" % message)
+	push_error("Simulation lab failed to start: %s" % message)
 	var layer := CanvasLayer.new()
 	add_child(layer)
 	var backdrop := ColorRect.new()

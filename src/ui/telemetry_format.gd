@@ -54,6 +54,49 @@ static func format_warp(multiplier: float) -> String:
 	return "%s×" % format_integer_tr(roundi(multiplier))
 
 
+static func format_scientific(value: float, decimals: int = 2) -> String:
+	if not is_finite(value):
+		return "—"
+	if value == 0.0:
+		return "0"
+	var places := maxi(decimals, 0)
+	var negative := value < 0.0
+	var magnitude := absf(value)
+	var exponent := int(floor(log(magnitude) / log(10.0)))
+	var mantissa: float = magnitude / pow(10.0, exponent)
+	var rounding_scale: float = pow(10.0, places)
+	var rounded: float = round(mantissa * rounding_scale) / rounding_scale
+	if rounded >= 10.0:
+		rounded /= 10.0
+		exponent += 1
+	var format_string := "%." + str(places) + "f"
+	var mantissa_text := (format_string % rounded).replace(".", ",")
+	var exponent_sign := "+" if exponent >= 0 else ""
+	return "%s%se%s%d" % [("-" if negative else ""), mantissa_text, exponent_sign, exponent]
+
+
+static func format_signed_percent(value_percent: float, decimals: int = 4) -> String:
+	var places := maxi(decimals, 0)
+	var text := format_decimal_tr(value_percent, places)
+	var threshold := 0.5 * pow(10.0, -places)
+	if value_percent > 0.0 and absf(value_percent) >= threshold:
+		text = "+" + text
+	return "%s %%" % text
+
+
+static func format_compact_distance(meters: float) -> String:
+	if not is_finite(meters):
+		return "—"
+	var magnitude := absf(meters)
+	if magnitude < 0.001:
+		return "0,000 m"
+	if magnitude < 1000.0:
+		return "%s m" % format_decimal_tr(meters, 3)
+	if magnitude < 1.0e9:
+		return "%s km" % format_decimal_tr(meters / 1000.0, 3)
+	return "%s km" % format_scientific(meters / 1000.0)
+
+
 static func nice_length_m(target_meters: float) -> float:
 	## Largest 1/2/5 * 10^n value not exceeding target_meters (for a scale bar).
 	if target_meters <= 0.0 or not is_finite(target_meters):

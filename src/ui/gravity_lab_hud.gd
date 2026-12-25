@@ -1,8 +1,8 @@
 class_name GravityLabHud
 extends CanvasLayer
-## Programmatic HUD for the Gravity Lab: chart header, telemetry rail, legend,
-## pause banner, and key-hint strip. Pure presentation: it formats values that
-## the scene coordinator passes in and never reads physics directly.
+## Programmatic HUD for the simulation labs: chart header, telemetry rail,
+## conservation diagnostics, legend, pause banner, and key-hint strip. Pure
+## presentation: it formats values passed in by the scene coordinator.
 
 const HEADER_POS := Vector2(32.0, 22.0)
 const SIDE_MARGIN := 28.0
@@ -11,8 +11,10 @@ var title_label: Label
 var summary_label: Label
 var warp_label: Label
 var flow_label: Label
+var frame_info_label: Label
 var pause_banner: PanelContainer
 var telemetry_labels: Dictionary = {}
+var system_labels: Dictionary = {}
 
 var _root: Control
 var _header: VBoxContainer
@@ -20,8 +22,8 @@ var _annotation: Label
 var _rail: PanelContainer
 var _bottom_panel: PanelContainer
 var _flow_dot: ColorRect
-var _legend_body_label: Label
-var _legend_vessel_label: Label
+var _legend_box: VBoxContainer
+var _footer_note: Label
 var _view_size: Vector2 = Vector2(1280.0, 720.0)
 
 var _sans_400: Font
@@ -44,13 +46,21 @@ func _ready() -> void:
 func set_scenario(scenario: ScenarioData) -> void:
 	title_label.text = scenario.title
 	summary_label.text = scenario.summary
-	_annotation.text = "Sabit adım %s s  /  Velocity Verlet" % TelemetryFormat.format_decimal_tr(
-		scenario.fixed_dt_s, 1
+	var has_dynamic_bodies := false
+	for body in scenario.bodies:
+		if not body.is_fixed:
+			has_dynamic_bodies = true
+			break
+	var prefix := "N-cisim · " if has_dynamic_bodies else ""
+	_annotation.text = "%sSabit adım %s s  /  Velocity Verlet" % [
+		prefix, TelemetryFormat.format_decimal_tr(scenario.fixed_dt_s, 1)
+	]
+	_footer_note.text = (
+		"N-cisim çekimi / kütle merkezi korunumu"
+		if has_dynamic_bodies
+		else "Newton çekimi / sabit birincil gövdeler"
 	)
-	if not scenario.bodies.is_empty():
-		_legend_body_label.text = scenario.bodies[0].display_name
-	if not scenario.vessel_orbits.is_empty():
-		_legend_vessel_label.text = scenario.vessel_orbits[0].display_name
+	_rebuild_legend(scenario)
 
 
 func update_telemetry(snapshot: Dictionary) -> void:
@@ -74,8 +84,24 @@ func update_telemetry(snapshot: Dictionary) -> void:
 	)
 
 
+func update_system_diagnostics(snapshot: Dictionary) -> void:
+	system_labels["com_drift"].text = TelemetryFormat.format_compact_distance(
+		float(snapshot.get("com_drift_m", 0.0))
+	)
+	system_labels["momentum_drift"].text = "%s %%" % TelemetryFormat.format_scientific(
+		float(snapshot.get("momentum_relative_error", 0.0)) * 100.0
+	)
+	system_labels["energy_drift"].text = TelemetryFormat.format_signed_percent(
+		float(snapshot.get("energy_drift_fraction", 0.0)) * 100.0, 4
+	)
+
+
 func set_warp(multiplier: float) -> void:
 	warp_label.text = TelemetryFormat.format_warp(multiplier)
+
+
+func set_frame_label(label_text: String) -> void:
+	frame_info_label.text = "Görünüm: %s  /  T ile değiştir" % label_text
 
 
 func set_paused(paused: bool) -> void:
@@ -117,6 +143,8 @@ func _layout() -> void:
 	_header.size = Vector2(minf(560.0, chart_width - 64.0), 90.0)
 	_annotation.position = Vector2(maxf(0.0, chart_width - SIDE_MARGIN - 330.0), 32.0)
 	_annotation.size = Vector2(minf(330.0, chart_width - SIDE_MARGIN), 20.0)
+	frame_info_label.position = Vector2(maxf(0.0, chart_width - SIDE_MARGIN - 380.0), 50.0)
+	frame_info_label.size = Vector2(minf(380.0, chart_width - SIDE_MARGIN), 18.0)
 	_rail.position = Vector2(_view_size.x - UiTokens.RAIL_WIDTH, 0.0)
 	_rail.size = Vector2(UiTokens.RAIL_WIDTH, _view_size.y)
 	_bottom_panel.position = Vector2(0.0, _view_size.y - UiTokens.BOTTOM_BAR_HEIGHT)
@@ -172,6 +200,10 @@ func _build_header() -> void:
 	_annotation.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_root.add_child(_annotation)
 
+	frame_info_label = _make_label("", _mono_regular, 11, UiTokens.COLOR_TEXT_MUTED)
+	frame_info_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_root.add_child(frame_info_label)
+
 
 func _build_rail() -> void:
 	_rail = PanelContainer.new()
@@ -211,7 +243,7 @@ func _build_rail() -> void:
 	flow_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	top_row.add_child(flow_label)
 
-	rail_box.add_child(_make_spacer(10))
+	rail_box.add_child(_make_spacer(8))
 
 	# Time-warp readout.
 	var warp_row := HBoxContainer.new()
@@ -227,10 +259,10 @@ func _build_rail() -> void:
 	warp_caption.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	warp_row.add_child(warp_caption)
 
-	rail_box.add_child(_make_spacer(8))
+	rail_box.add_child(_make_spacer(7))
 	rail_box.add_child(_make_hairline(UiTokens.COLOR_LINE))
 
-	# Telemetry rows.
+	# Vessel telemetry rows, measured relative to the vessel's primary body.
 	var definitions := [
 		["mission_time", "Görev süresi", ""],
 		["altitude", "İrtifa", "km"],
@@ -245,53 +277,100 @@ func _build_rail() -> void:
 		if definition_index < definitions.size() - 1:
 			rail_box.add_child(_make_hairline(Color(UiTokens.COLOR_LINE, 0.62)))
 
+	_build_system_diagnostics(rail_box)
+
 	var growing_spacer := Control.new()
 	growing_spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	growing_spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	rail_box.add_child(growing_spacer)
 
-	# Legend at the bottom of the rail.
-	var legend_box := VBoxContainer.new()
-	legend_box.add_theme_constant_override("separation", 5)
-	legend_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	rail_box.add_child(legend_box)
+	_legend_box = VBoxContainer.new()
+	_legend_box.name = "Legend"
+	_legend_box.add_theme_constant_override("separation", 4)
+	_legend_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	rail_box.add_child(_legend_box)
 
-	var earth_swatch := ColorRect.new()
-	earth_swatch.color = UiTokens.COLOR_EARTH_LIGHT
-	earth_swatch.custom_minimum_size = Vector2(9.0, 9.0)
-	earth_swatch.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_legend_body_label = _make_legend_row(
-		legend_box, earth_swatch, "Dünya"
-	)
+	rail_box.add_child(_make_spacer(8))
+	# Keep this label single-line: autowrap inside a no-width container reports a
+	# huge minimum height before layout and pushes the rail past the viewport.
+	_footer_note = _make_label("", _sans_400, 12, UiTokens.COLOR_TEXT_DIM)
+	rail_box.add_child(_footer_note)
 
-	var vessel_swatch := ColorRect.new()
-	vessel_swatch.color = UiTokens.COLOR_TELEMETRY
-	vessel_swatch.custom_minimum_size = Vector2(9.0, 9.0)
-	vessel_swatch.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_legend_vessel_label = _make_legend_row(
-		legend_box, vessel_swatch, "Deney Uydusu"
-	)
+
+func _build_system_diagnostics(rail_box: VBoxContainer) -> void:
+	rail_box.add_child(_make_hairline(Color(UiTokens.COLOR_LINE, 0.62)))
+	var system_margin := _make_margin(0, 7, 0, 0)
+	rail_box.add_child(system_margin)
+
+	var system_box := VBoxContainer.new()
+	system_box.name = "SystemDiagnostics"
+	system_box.add_theme_constant_override("separation", 2)
+	system_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	system_margin.add_child(system_box)
+
+	system_box.add_child(_make_label("Sistem", _sans_600, 11, UiTokens.COLOR_TEXT_MUTED))
+	_add_system_row(system_box, "com_drift", "Kütle merkezi sapması")
+	_add_system_row(system_box, "momentum_drift", "Σp sapması")
+	_add_system_row(system_box, "energy_drift", "Enerji sapması")
+
+
+func _add_system_row(parent: VBoxContainer, key: String, caption: String) -> void:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(row)
+
+	var caption_label := _make_label(caption, _sans_400, 11, UiTokens.COLOR_TEXT_DIM)
+	row.add_child(caption_label)
+
+	var value_label := _make_label("—", _mono_regular, 11, UiTokens.COLOR_TEXT_MUTED)
+	value_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	value_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(value_label)
+	system_labels[key] = value_label
+
+
+func _rebuild_legend(scenario: ScenarioData) -> void:
+	for child in _legend_box.get_children():
+		_legend_box.remove_child(child)
+		child.queue_free()
+
+	for body in scenario.bodies:
+		var swatch := ColorRect.new()
+		swatch.color = _legend_color_for_style(scenario.visual_style_for_body(body.id))
+		swatch.custom_minimum_size = Vector2(9.0, 9.0)
+		swatch.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_make_legend_row(_legend_box, swatch, body.display_name)
+
+	for orbit in scenario.vessel_orbits:
+		var swatch := ColorRect.new()
+		swatch.color = UiTokens.COLOR_TELEMETRY
+		swatch.custom_minimum_size = Vector2(9.0, 9.0)
+		swatch.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_make_legend_row(_legend_box, swatch, orbit.display_name)
 
 	var trail_swatch := ColorRect.new()
 	trail_swatch.color = UiTokens.COLOR_ACCENT
 	trail_swatch.custom_minimum_size = Vector2(15.0, 2.0)
 	trail_swatch.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	trail_swatch.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_make_legend_row(legend_box, trail_swatch, "Yörünge izi")
+	_make_legend_row(_legend_box, trail_swatch, "Yörünge izi")
 
-	rail_box.add_child(_make_spacer(10))
-	# Keep this label single-line: autowrap inside a no-width container reports a
-	# huge minimum height before layout and pushes the rail past the viewport.
-	var footer_note := _make_label(
-		"Newton çekimi / sabit birincil gövdeler", _sans_400, 12, UiTokens.COLOR_TEXT_DIM
-	)
-	rail_box.add_child(footer_note)
+
+func _legend_color_for_style(style: String) -> Color:
+	match style:
+		"earth":
+			return UiTokens.COLOR_EARTH_LIGHT
+		"moon":
+			return UiTokens.COLOR_MOON_LIGHT
+		_:
+			return UiTokens.COLOR_GENERIC_LIGHT
 
 
 func _add_telemetry_row(parent: VBoxContainer, key: String, caption: String, unit: String) -> void:
 	var row_margin := MarginContainer.new()
-	row_margin.add_theme_constant_override("margin_top", 8)
-	row_margin.add_theme_constant_override("margin_bottom", 8)
+	row_margin.add_theme_constant_override("margin_top", 7)
+	row_margin.add_theme_constant_override("margin_bottom", 7)
 	row_margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	parent.add_child(row_margin)
 
@@ -344,7 +423,7 @@ func _build_bottom_bar() -> void:
 	_bottom_panel.add_child(margin)
 
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 16)
+	row.add_theme_constant_override("separation", 14)
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	margin.add_child(row)
 
@@ -352,6 +431,7 @@ func _build_bottom_bar() -> void:
 	row.add_child(_make_key_hint("1–5", "Zaman hızı"))
 	row.add_child(_make_key_hint("Tekerlek", "Yakınlaştır"))
 	row.add_child(_make_key_hint("Sağ tık", "Kaydır"))
+	row.add_child(_make_key_hint("T", "Çerçeve"))
 	row.add_child(_make_key_hint("F / R", "Sığdır / Sıfırla"))
 
 	var spacer := Control.new()
