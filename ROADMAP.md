@@ -90,7 +90,7 @@ fizik prototipini kurmak.
 **Öğrenme odağı:** Katmanlı mimari, çift duyarlıklı vektör, sabit adım ve
 accumulator, simplektik integratör, veri odaklı tasarım, determinizm, TDD.
 
-## Aşama 2 — [ ] N-Cisim Yerçekimi ve Referans Çerçeveleri
+## Aşama 2 — [x] N-Cisim Yerçekimi ve Referans Çerçeveleri
 
 **Hedef:** Sabit birincil gövde sınırlamasını kaldırıp karşılıklı N-cisim
 yerçekimi, kütle merkezi ve gövde merkezli referans çerçevelerini kurmak.
@@ -111,6 +111,14 @@ yerçekimi, kütle merkezi ve gövde merkezli referans çerçevelerini kurmak.
 
 **Öğrenme odağı:** Etki-tepki, kütle merkezi, referans çerçeveleri, enerji ve
 momentum korunumu.
+
+**Tamamlanma notu (25 Aralık 2026):** Karşılıklı N-cisim çekirdeği, kütle
+merkezi/momentum/enerji teşhisleri, `ReferenceFrames` dönüşümleri, Dünya–Ay
+senaryosu ve `T` ile değiştirilebilen Kütle merkezi / Dünya / Ay görünüm
+çerçeveleri tamamlandı. Sentetik ikili sistemde 100 tur sonunda periyot hatası
+`6,46×10⁻⁵`, azami bağıl enerji sapması `9,39×10⁻⁹`, bağıl momentum hatası
+`0`; Dünya–Ay senaryosunda 3 tur sonunda periyot hatası `3,07×10⁻⁵`. Ayrıntı:
+`docs/phases/phase-02.md`.
 
 ## Aşama 3 — [ ] Yörünge Elemanları ve Konik Kesit Tahmini
 
@@ -1067,14 +1075,14 @@ yayın kalitesi.
 
 | Bölüm | Aşamalar | Tamamlanan |
 |---|---|---|
-| I. Çekirdek Fizik ve Yörünge Mekaniği | 1–8 | 1 |
+| I. Çekirdek Fizik ve Yörünge Mekaniği | 1–8 | 2 |
 | II. Roket Mühendisliği ve Araç Sistemleri | 9–18 | 0 |
 | III. Yüzey Operasyonları ve Uçuş | 19–27 | 0 |
 | IV. Güneş Sistemi ve Gezegenler Arası | 28–35 | 0 |
 | V. Kariyer, Ekonomi ve İlerleme | 36–43 | 0 |
 | VI. Dünya Simülasyonu, Kayıt ve Ölçek | 44–47 | 0 |
 | VII. Sunum, Erişilebilirlik ve Yayın | 48–50 | 0 |
-| **Toplam** | **50** | **1** |
+| **Toplam** | **50** | **2** |
 
-> Sonraki aşama: **Aşama 2 — N-Cisim Yerçekimi ve Referans Çerçeveleri.**
+> Sonraki aşama: **Aşama 3 — Yörünge Elemanları ve Konik Kesit Tahmini.**
 > Kullanıcı onayı olmadan başlanmaz.
