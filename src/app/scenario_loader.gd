@@ -1,0 +1,347 @@
+class_name ScenarioLoader
+extends RefCounted
+## Loads and validates JSON scenario files into ScenarioData.
+##
+## Validation is explicit and collects human-readable errors instead of
+## crashing on bad content. Scenario files are untrusted data: every field is
+## type-checked, range-checked, and cross-referenced before use.
+
+const SUPPORTED_SCHEMA_VERSION := 1
+const WARP_LEVELS: Array[float] = [1.0, 10.0, 100.0, 1000.0, 10000.0]
+const DEFAULT_TRAIL_INTERVAL_S := 30.0
+const FIT_MARGIN := 1.08
+
+
+static func load_file(path: String) -> ScenarioLoadResult:
+	if not FileAccess.file_exists(path):
+		return ScenarioLoadResult.fail("Scenario file not found: %s" % path)
+	var file := FileAccess.open(path, FileAccess.READ)
+	if file == null:
+		return ScenarioLoadResult.fail(
+			"Cannot open scenario file: %s (error %d)" % [path, FileAccess.get_open_error()]
+		)
+	var text := file.get_as_text()
+	file.close()
+	return parse_text(text, path)
+
+
+static func parse_text(text: String, source_label: String = "<memory>") -> ScenarioLoadResult:
+	var parser := JSON.new()
+	var parse_error := parser.parse(text)
+	if parse_error != OK:
+		return ScenarioLoadResult.fail(
+			"Invalid JSON in %s at line %d: %s"
+			% [source_label, parser.get_error_line(), parser.get_error_message()]
+		)
+	if typeof(parser.data) != TYPE_DICTIONARY:
+		return ScenarioLoadResult.fail("Scenario root in %s must be a JSON object" % source_label)
+
+	var errors: Array[String] = []
+	var scenario := _parse_root(parser.data, errors)
+	if not errors.is_empty():
+		return ScenarioLoadResult.fail(
+			"Invalid scenario %s: %s" % [source_label, "; ".join(PackedStringArray(errors))]
+		)
+	return ScenarioLoadResult.ok(scenario)
+
+
+static func _parse_root(root: Dictionary, errors: Array[String]) -> ScenarioData:
+	var scenario := ScenarioData.new()
+
+	var schema_value: Variant = _read_required_number(root, "schema_version", "scenario", errors)
+	if schema_value != null:
+		var version := float(schema_value)
+		if not is_equal_approx(version, float(SUPPORTED_SCHEMA_VERSION)):
+			errors.append(
+				"scenario: 'schema_version' %s is not supported (expected %d)"
+				% [str(version), SUPPORTED_SCHEMA_VERSION]
+			)
+		else:
+			scenario.schema_version = SUPPORTED_SCHEMA_VERSION
+
+	scenario.id = _read_required_string(root, "id", "scenario", errors)
+	scenario.title = _read_required_string(root, "title", "scenario", errors)
+	scenario.summary = _read_optional_string(root, "summary", "", "scenario", errors)
+
+	var simulation_value: Variant = root.get("simulation")
+	if typeof(simulation_value) != TYPE_DICTIONARY:
+		errors.append("scenario: 'simulation' must be an object")
+	else:
+		_parse_simulation(simulation_value, scenario, errors)
+
+	var seen_body_ids: Dictionary = {}
+	var bodies_value: Variant = root.get("bodies")
+	if typeof(bodies_value) != TYPE_ARRAY or (bodies_value as Array).is_empty():
+		errors.append("scenario: 'bodies' must be a non-empty array")
+	else:
+		var body_index := 0
+		for raw_body in bodies_value:
+			var context := "bodies[%d]" % body_index
+			if typeof(raw_body) != TYPE_DICTIONARY:
+				errors.append("%s: must be an object" % context)
+			else:
+				var body := _parse_body(raw_body, context, seen_body_ids, errors)
+				if body != null:
+					scenario.bodies.append(body)
+			body_index += 1
+
+	var seen_vessel_ids: Dictionary = {}
+	var vessels_value: Variant = root.get("vessels")
+	if typeof(vessels_value) != TYPE_ARRAY or (vessels_value as Array).is_empty():
+		errors.append("scenario: 'vessels' must be a non-empty array")
+	else:
+		var vessel_index := 0
+		for raw_vessel in vessels_value:
+			var context := "vessels[%d]" % vessel_index
+			if typeof(raw_vessel) != TYPE_DICTIONARY:
+				errors.append("%s: must be an object" % context)
+			else:
+				var orbit := _parse_vessel(raw_vessel, context, seen_vessel_ids, seen_body_ids, errors)
+				if orbit != null:
+					scenario.vessel_orbits.append(orbit)
+			vessel_index += 1
+
+	if errors.is_empty():
+		scenario.fit_radius_m = _compute_fit_radius(scenario) * FIT_MARGIN
+	return scenario
+
+
+static func _parse_simulation(simulation: Dictionary, scenario: ScenarioData, errors: Array[String]) -> void:
+	var context := "simulation"
+
+	var dt_value: Variant = _read_required_number(simulation, "fixed_dt_s", context, errors)
+	if dt_value != null:
+		var fixed_dt := float(dt_value)
+		if fixed_dt <= 0.0:
+			errors.append("simulation: 'fixed_dt_s' must be greater than zero")
+		else:
+			scenario.fixed_dt_s = fixed_dt
+
+	var warp_value: Variant = _read_required_number(simulation, "default_warp", context, errors)
+	if warp_value != null:
+		var warp := float(warp_value)
+		var is_supported_level := false
+		for level in WARP_LEVELS:
+			if is_equal_approx(warp, level):
+				is_supported_level = true
+				break
+		if not is_supported_level:
+			errors.append(
+				"simulation: 'default_warp' must be one of %s" % str(WARP_LEVELS)
+			)
+		else:
+			scenario.default_warp = warp
+
+	var trail_interval := _read_optional_number(
+		simulation, "trail_sample_interval_s", DEFAULT_TRAIL_INTERVAL_S, context, errors
+	)
+	if trail_interval <= 0.0:
+		errors.append("simulation: 'trail_sample_interval_s' must be greater than zero")
+	else:
+		scenario.trail_sample_interval_s = trail_interval
+
+
+static func _parse_body(
+	raw: Dictionary,
+	context: String,
+	seen_ids: Dictionary,
+	errors: Array[String]
+) -> CelestialBodyState:
+	var errors_before := errors.size()
+	var body_id := _read_required_string(raw, "id", context, errors)
+	if not body_id.is_empty():
+		if seen_ids.has(body_id):
+			errors.append("%s: duplicate body id '%s'" % [context, body_id])
+		else:
+			seen_ids[body_id] = true
+
+	var display_name := _read_required_string(raw, "display_name", context, errors)
+	var mass_kg := _read_positive_number(raw, "mass_kg", context, errors)
+	var radius_m := _read_positive_number(raw, "radius_m", context, errors)
+	var position := _read_optional_vector2(raw, "position_m", context, errors)
+	var velocity := _read_optional_vector2(raw, "velocity_mps", context, errors)
+
+	var is_fixed := true
+	if raw.has("is_fixed"):
+		var fixed_value: Variant = raw["is_fixed"]
+		if typeof(fixed_value) != TYPE_BOOL:
+			errors.append("%s: 'is_fixed' must be a boolean" % context)
+		elif not bool(fixed_value):
+			errors.append("%s: dynamic bodies ('is_fixed' = false) are not supported in Phase 1" % context)
+		else:
+			is_fixed = true
+
+	if errors.size() > errors_before:
+		return null
+	return CelestialBodyState.new(body_id, display_name, mass_kg, radius_m, position, velocity, is_fixed)
+
+
+static func _parse_vessel(
+	raw: Dictionary,
+	context: String,
+	seen_ids: Dictionary,
+	body_ids: Dictionary,
+	errors: Array[String]
+) -> VesselOrbitDefinition:
+	var errors_before := errors.size()
+	var vessel_id := _read_required_string(raw, "id", context, errors)
+	if not vessel_id.is_empty():
+		if seen_ids.has(vessel_id):
+			errors.append("%s: duplicate vessel id '%s'" % [context, vessel_id])
+		else:
+			seen_ids[vessel_id] = true
+
+	var display_name := _read_required_string(raw, "display_name", context, errors)
+	var orbit_value: Variant = raw.get("orbit")
+	if typeof(orbit_value) != TYPE_DICTIONARY:
+		errors.append("%s: 'orbit' must be an object" % context)
+		return null
+
+	var orbit: Dictionary = orbit_value
+	var orbit_context := "%s.orbit" % context
+	var body_id := _read_required_string(orbit, "body", orbit_context, errors)
+	if not body_id.is_empty() and not body_ids.has(body_id):
+		errors.append("%s: orbit references unknown body '%s'" % [orbit_context, body_id])
+	var altitude_m := _read_non_negative_number(orbit, "altitude_m", orbit_context, errors)
+	var phase_rad := _read_optional_number(orbit, "phase_rad", 0.0, orbit_context, errors)
+
+	if errors.size() > errors_before:
+		return null
+	return VesselOrbitDefinition.new(vessel_id, display_name, body_id, altitude_m, phase_rad)
+
+
+static func _compute_fit_radius(scenario: ScenarioData) -> float:
+	var max_radius := 0.0
+	for body in scenario.bodies:
+		max_radius = maxf(max_radius, body.radius_m)
+	for orbit in scenario.vessel_orbits:
+		for body in scenario.bodies:
+			if body.id == orbit.body_id:
+				max_radius = maxf(max_radius, body.radius_m + orbit.altitude_m)
+				break
+	return max_radius
+
+
+static func _read_required_string(
+	dict: Dictionary,
+	key: String,
+	context: String,
+	errors: Array[String]
+) -> String:
+	if not dict.has(key):
+		errors.append("%s: missing required field '%s'" % [context, key])
+		return ""
+	var value: Variant = dict[key]
+	if typeof(value) != TYPE_STRING or String(value).strip_edges().is_empty():
+		errors.append("%s: '%s' must be a non-empty string" % [context, key])
+		return ""
+	return String(value)
+
+
+static func _read_optional_string(
+	dict: Dictionary,
+	key: String,
+	fallback: String,
+	context: String,
+	errors: Array[String]
+) -> String:
+	if not dict.has(key):
+		return fallback
+	var value: Variant = dict[key]
+	if typeof(value) != TYPE_STRING:
+		errors.append("%s: '%s' must be a string" % [context, key])
+		return fallback
+	return String(value)
+
+
+static func _read_required_number(
+	dict: Dictionary,
+	key: String,
+	context: String,
+	errors: Array[String]
+) -> Variant:
+	if not dict.has(key):
+		errors.append("%s: missing required field '%s'" % [context, key])
+		return null
+	var value: Variant = dict[key]
+	if typeof(value) != TYPE_FLOAT and typeof(value) != TYPE_INT:
+		errors.append("%s: '%s' must be a number" % [context, key])
+		return null
+	var number := float(value)
+	if not is_finite(number):
+		errors.append("%s: '%s' must be finite" % [context, key])
+		return null
+	return number
+
+
+static func _read_optional_number(
+	dict: Dictionary,
+	key: String,
+	fallback: float,
+	context: String,
+	errors: Array[String]
+) -> float:
+	if not dict.has(key):
+		return fallback
+	var value: Variant = _read_required_number(dict, key, context, errors)
+	if value == null:
+		return fallback
+	return float(value)
+
+
+static func _read_positive_number(
+	dict: Dictionary,
+	key: String,
+	context: String,
+	errors: Array[String]
+) -> float:
+	var value: Variant = _read_required_number(dict, key, context, errors)
+	if value == null:
+		return 0.0
+	var number := float(value)
+	if number <= 0.0:
+		errors.append("%s: '%s' must be greater than zero" % [context, key])
+		return 0.0
+	return number
+
+
+static func _read_non_negative_number(
+	dict: Dictionary,
+	key: String,
+	context: String,
+	errors: Array[String]
+) -> float:
+	var value: Variant = _read_required_number(dict, key, context, errors)
+	if value == null:
+		return 0.0
+	var number := float(value)
+	if number < 0.0:
+		errors.append("%s: '%s' must be zero or greater" % [context, key])
+		return 0.0
+	return number
+
+
+static func _read_optional_vector2(
+	dict: Dictionary,
+	key: String,
+	context: String,
+	errors: Array[String]
+) -> Vec2d:
+	if not dict.has(key):
+		return Vec2d.zero()
+	var value: Variant = dict[key]
+	if typeof(value) != TYPE_ARRAY or (value as Array).size() != 2:
+		errors.append("%s: '%s' must be an array of two numbers" % [context, key])
+		return Vec2d.zero()
+	var raw_x: Variant = value[0]
+	var raw_y: Variant = value[1]
+	if (typeof(raw_x) != TYPE_FLOAT and typeof(raw_x) != TYPE_INT) \
+			or (typeof(raw_y) != TYPE_FLOAT and typeof(raw_y) != TYPE_INT):
+		errors.append("%s: '%s' must contain only numbers" % [context, key])
+		return Vec2d.zero()
+	var x := float(raw_x)
+	var y := float(raw_y)
+	if not is_finite(x) or not is_finite(y):
+		errors.append("%s: '%s' must contain finite numbers" % [context, key])
+		return Vec2d.zero()
+	return Vec2d.new(x, y)

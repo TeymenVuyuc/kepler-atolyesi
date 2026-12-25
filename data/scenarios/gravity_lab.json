@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "id": "gravity_lab_earth",
+  "title": "Yerçekimi Laboratuvarı",
+  "summary": "Dünya · 12.000 km dairesel yörünge",
+  "simulation": {
+    "fixed_dt_s": 1.0,
+    "default_warp": 1000.0,
+    "trail_sample_interval_s": 30.0
+  },
+  "bodies": [
+    {
+      "id": "earth",
+      "display_name": "Dünya",
+      "mass_kg": 5.9722e24,
+      "radius_m": 6371000.0,
+      "position_m": [0.0, 0.0],
+      "velocity_mps": [0.0, 0.0],
+      "is_fixed": true
+    }
+  ],
+  "vessels": [
+    {
+      "id": "satellite",
+      "display_name": "Deney Uydusu",
+      "orbit": {
+        "body": "earth",
+        "altitude_m": 12000000.0,
+        "phase_rad": 0.0
+      }
+    }
+  ]
+}
