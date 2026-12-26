@@ -25,6 +25,10 @@ var _bottom_panel: PanelContainer
 var _flow_dot: ColorRect
 var _legend_box: GridContainer
 var _footer_note: Label
+var _time_mode_label: Label
+var _event_info_label: Label
+var _live_annotation: String = ""
+var _coast_annotation: String = "Kepler kıyısı  /  Evrensel değişken yayılım"
 var _view_size: Vector2 = Vector2(1280.0, 720.0)
 
 var _sans_400: Font
@@ -53,9 +57,10 @@ func set_scenario(scenario: ScenarioData) -> void:
 			has_dynamic_bodies = true
 			break
 	var prefix := "N-cisim · " if has_dynamic_bodies else ""
-	_annotation.text = "%sSabit adım %s s  /  Velocity Verlet" % [
+	_live_annotation = "%sSabit adım %s s  /  Velocity Verlet" % [
 		prefix, TelemetryFormat.format_decimal_tr(scenario.fixed_dt_s, 1)
 	]
+	_annotation.text = _live_annotation
 	_footer_note.text = (
 		"N-cisim çekimi / kütle merkezi korunumu"
 		if has_dynamic_bodies
@@ -125,6 +130,28 @@ func set_frame_label(label_text: String) -> void:
 	frame_info_label.text = "Görünüm: %s  /  T ile değiştir" % label_text
 
 
+func set_time_mode(mode_text: String, accent: bool = false, coast: bool = false) -> void:
+	_time_mode_label.text = mode_text
+	var color := UiTokens.COLOR_TEXT_MUTED
+	if accent:
+		color = UiTokens.COLOR_ACCENT
+	elif coast:
+		color = UiTokens.COLOR_TELEMETRY
+	_time_mode_label.add_theme_color_override("font_color", color)
+
+
+func set_coast_mode(active: bool) -> void:
+	_annotation.text = _coast_annotation if active else _live_annotation
+
+
+func set_event_info(info_text: String, urgent: bool = false) -> void:
+	_event_info_label.text = info_text
+	_event_info_label.visible = not info_text.is_empty()
+	_event_info_label.add_theme_color_override(
+		"font_color", UiTokens.COLOR_ACCENT if urgent else UiTokens.COLOR_TEXT_MUTED
+	)
+
+
 func set_paused(paused: bool) -> void:
 	pause_banner.visible = paused
 	if paused:
@@ -179,6 +206,8 @@ func _layout() -> void:
 	_annotation.size = Vector2(minf(330.0, chart_width - SIDE_MARGIN), 20.0)
 	frame_info_label.position = Vector2(maxf(0.0, chart_width - SIDE_MARGIN - 380.0), 50.0)
 	frame_info_label.size = Vector2(minf(380.0, chart_width - SIDE_MARGIN), 18.0)
+	_event_info_label.position = Vector2(maxf(0.0, chart_width - SIDE_MARGIN - 440.0), 66.0)
+	_event_info_label.size = Vector2(minf(440.0, chart_width - SIDE_MARGIN), 16.0)
 	_rail.position = Vector2(_view_size.x - UiTokens.RAIL_WIDTH, 0.0)
 	_rail.size = Vector2(UiTokens.RAIL_WIDTH, _view_size.y)
 	_bottom_panel.position = Vector2(0.0, _view_size.y - UiTokens.BOTTOM_BAR_HEIGHT)
@@ -238,6 +267,11 @@ func _build_header() -> void:
 	frame_info_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_root.add_child(frame_info_label)
 
+	_event_info_label = _make_label("", _mono_regular, 10, UiTokens.COLOR_TEXT_MUTED)
+	_event_info_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_event_info_label.visible = false
+	_root.add_child(_event_info_label)
+
 
 func _build_rail() -> void:
 	_rail = PanelContainer.new()
@@ -277,15 +311,17 @@ func _build_rail() -> void:
 	flow_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	top_row.add_child(flow_label)
 
-	rail_box.add_child(_make_spacer(8))
+	rail_box.add_child(_make_spacer(6))
 
-	# Time-warp readout.
+	# Time-warp readout. The big number uses 32 px so even "1.000.000×" (192 px)
+	# leaves room for the static "zaman hızı" caption inside the 269 px rail
+	# content; the propagation/auto-slow state lives on its own line below.
 	var warp_row := HBoxContainer.new()
 	warp_row.add_theme_constant_override("separation", 10)
 	warp_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	rail_box.add_child(warp_row)
 
-	warp_label = _make_label("1.000×", _mono_semibold, 40, UiTokens.COLOR_ACCENT)
+	warp_label = _make_label("1.000×", _mono_semibold, 32, UiTokens.COLOR_ACCENT)
 	warp_row.add_child(warp_label)
 
 	var warp_caption := _make_label("zaman hızı", _sans_500, 13, UiTokens.COLOR_TEXT_MUTED)
@@ -293,7 +329,11 @@ func _build_rail() -> void:
 	warp_caption.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	warp_row.add_child(warp_caption)
 
-	rail_box.add_child(_make_spacer(6))
+	rail_box.add_child(_make_spacer(1))
+	_time_mode_label = _make_label("Canlı N-cisim · sabit adım", _mono_regular, 11, UiTokens.COLOR_TEXT_MUTED)
+	rail_box.add_child(_time_mode_label)
+
+	rail_box.add_child(_make_spacer(4))
 	rail_box.add_child(_make_hairline(UiTokens.COLOR_LINE))
 
 	# Vessel telemetry rows, measured relative to the vessel's primary body.
@@ -327,7 +367,7 @@ func _build_rail() -> void:
 	rail_box.add_child(legend_grid)
 	_legend_box = legend_grid
 
-	rail_box.add_child(_make_spacer(8))
+	rail_box.add_child(_make_spacer(6))
 	# Keep this label single-line: autowrap inside a no-width container reports a
 	# huge minimum height before layout and pushes the rail past the viewport.
 	_footer_note = _make_label("", _sans_400, 12, UiTokens.COLOR_TEXT_DIM)
@@ -336,7 +376,7 @@ func _build_rail() -> void:
 
 func _build_orbit_panel(rail_box: VBoxContainer) -> void:
 	rail_box.add_child(_make_hairline(Color(UiTokens.COLOR_LINE, 0.62)))
-	var orbit_margin := _make_margin(0, 6, 0, 0)
+	var orbit_margin := _make_margin(0, 5, 0, 0)
 	rail_box.add_child(orbit_margin)
 
 	var orbit_box := VBoxContainer.new()
@@ -356,7 +396,7 @@ func _build_orbit_panel(rail_box: VBoxContainer) -> void:
 
 func _build_system_diagnostics(rail_box: VBoxContainer) -> void:
 	rail_box.add_child(_make_hairline(Color(UiTokens.COLOR_LINE, 0.62)))
-	var system_margin := _make_margin(0, 6, 0, 0)
+	var system_margin := _make_margin(0, 5, 0, 0)
 	rail_box.add_child(system_margin)
 
 	var system_box := VBoxContainer.new()
@@ -491,7 +531,7 @@ func _build_bottom_bar() -> void:
 	margin.add_child(row)
 
 	row.add_child(_make_key_hint("Boşluk", "Duraklat"))
-	row.add_child(_make_key_hint("1–5", "Zaman hızı"))
+	row.add_child(_make_key_hint("1–7", "Zaman hızı"))
 	row.add_child(_make_key_hint("Tekerlek", "Yakınlaştır"))
 	row.add_child(_make_key_hint("Sağ tık", "Kaydır"))
 	row.add_child(_make_key_hint("T", "Çerçeve"))

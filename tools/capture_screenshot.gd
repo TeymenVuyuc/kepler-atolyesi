@@ -23,15 +23,17 @@ func _initialize() -> void:
 
 func _parse_options(user_args: PackedStringArray) -> Dictionary:
 	var options := {
-		"scene": "res://scenes/nbody_lab.tscn",
-		"output": "res://docs/screenshots/phase-02-earth-moon.png",
-		"calls": "720",
+		"scene": "res://scenes/kepler_coast_lab.tscn",
+		"output": "res://docs/screenshots/phase-04-coast-high-warp.png",
+		"calls": "300",
 		"steps": "300",
-		"final-warp-index": "3",
-		"second-output": "res://docs/screenshots/phase-02-earth-frame.png",
-		"second-cycles": "1",
-		"second-calls": "250",
-		"second-steps": "240",
+		"final-warp-index": "6",
+		"second-output": "res://docs/screenshots/phase-04-auto-slow.png",
+		"second-mode": "auto-slow",
+		"second-frames": "900",
+		"second-cycles": "0",
+		"second-calls": "0",
+		"second-steps": "0",
 	}
 	for argument in user_args:
 		if not argument.begins_with("--") or not argument.contains("="):
@@ -61,14 +63,35 @@ func _capture() -> void:
 
 	var second_output := String(_options["second-output"])
 	if not second_output.is_empty():
-		for _cycle in range(int(_options["second-cycles"])):
-			scene.cycle_view_frame()
-		await _fast_forward(host, int(_options["second-calls"]), int(_options["second-steps"]))
-		host.set_warp_index(int(_options["final-warp-index"]))
-		await process_frame
-		if not await _save_image(second_output, "secondary", host):
-			quit(1)
-			return
+		if String(_options["second-mode"]) == "auto-slow":
+			# Advance real frames at the selected coast warp until auto-slow has
+			# engaged before the upcoming event, then step a few slowed frames.
+			host.set_warp_index(int(_options["final-warp-index"]))
+			var max_frames := int(_options["second-frames"])
+			var frames := 0
+			while frames < max_frames and not host.is_auto_slowing():
+				host.advance_real_time(1.0 / 60.0)
+				frames += 1
+			for _slowed_frame in range(6):
+				if host.next_event() == null:
+					break
+				var frame_sim := (1.0 / 60.0) * host.effective_warp_multiplier()
+				if host.simulation.time_s + frame_sim >= host.next_event().time_s - 1.0:
+					break
+				host.advance_real_time(1.0 / 60.0)
+			await process_frame
+			if not await _save_image(second_output, "secondary", host):
+				quit(1)
+				return
+		else:
+			for _cycle in range(int(_options["second-cycles"])):
+				scene.cycle_view_frame()
+			await _fast_forward(host, int(_options["second-calls"]), int(_options["second-steps"]))
+			host.set_warp_index(int(_options["final-warp-index"]))
+			await process_frame
+			if not await _save_image(second_output, "secondary", host):
+				quit(1)
+				return
 
 	quit(0)
 

@@ -1,14 +1,16 @@
 [CmdletBinding()]
 param(
-    [string]$Scene = 'res://scenes/nbody_lab.tscn',
-    [string]$Output = 'res://docs/screenshots/phase-03-system.png',
-    [int]$Calls = 60,
-    [int]$Steps = 2000,
-    [int]$FinalWarpIndex = 3,
-    [string]$SecondOutput = 'res://docs/screenshots/phase-03-orbit-earth.png',
-    [int]$SecondCycles = 1,
-    [int]$SecondCalls = 90,
-    [int]$SecondSteps = 250
+    [string]$Scene = 'res://scenes/kepler_coast_lab.tscn',
+    [string]$Output = 'res://docs/screenshots/phase-04-coast-high-warp.png',
+    [int]$Calls = 300,
+    [int]$Steps = 300,
+    [int]$FinalWarpIndex = 6,
+    [string]$SecondOutput = 'res://docs/screenshots/phase-04-auto-slow.png',
+    [string]$SecondMode = 'auto-slow',
+    [int]$SecondFrames = 900,
+    [int]$SecondCycles = 0,
+    [int]$SecondCalls = 0,
+    [int]$SecondSteps = 0
 )
 
 $projectRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -51,6 +53,8 @@ $captureArgs = @(
     "--steps=$Steps",
     "--final-warp-index=$FinalWarpIndex",
     "--second-output=$SecondOutput",
+    "--second-mode=$SecondMode",
+    "--second-frames=$SecondFrames",
     "--second-cycles=$SecondCycles",
     "--second-calls=$SecondCalls",
     "--second-steps=$SecondSteps"

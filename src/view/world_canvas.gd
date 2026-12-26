@@ -41,8 +41,7 @@ var frame_id: String = BARYCENTER_FRAME
 var trail: Array[Vec2d] = []
 
 var _body_trails: Dictionary = {}
-var _next_trail_step: int = 0
-var _trail_step_interval: int = 30
+var _next_trail_time_s: float = 0.0
 var _fit_radius_m: float = 1.0
 var _view_size: Vector2 = Vector2(1280.0, 720.0)
 var _stars: Array[Dictionary] = []
@@ -75,9 +74,15 @@ func bind_scenario(p_scenario: ScenarioData, p_simulation: Simulation) -> void:
 
 
 func on_steps_executed(_step_count: int) -> void:
+	on_simulation_advanced()
+
+
+func on_simulation_advanced() -> void:
+	# Trail sampling is driven by simulation time, not fixed-step count, so it
+	# works identically for live Velocity Verlet steps and analytic coast jumps.
 	if simulation == null or scenario == null:
 		return
-	if simulation.step_count < _next_trail_step:
+	if simulation.time_s + 1e-9 < _next_trail_time_s:
 		return
 	var origin := _frame_origin()
 	for body in simulation.bodies:
@@ -93,7 +98,7 @@ func on_steps_executed(_step_count: int) -> void:
 		trail.append(_relative_state(vessel.position, vessel.velocity, origin).position)
 		if trail.size() > TRAIL_MAX_POINTS:
 			trail.pop_front()
-	_next_trail_step = simulation.step_count + _trail_step_interval
+	_next_trail_time_s = simulation.time_s + scenario.trail_sample_interval_s
 
 
 func current_frame() -> String:
@@ -252,10 +257,7 @@ func _reset_trails() -> void:
 	_body_trails.clear()
 	if simulation == null or scenario == null:
 		return
-	_trail_step_interval = maxi(
-		1, int(round(scenario.trail_sample_interval_s / scenario.fixed_dt_s))
-	)
-	_next_trail_step = simulation.step_count + _trail_step_interval
+	_next_trail_time_s = simulation.time_s + scenario.trail_sample_interval_s
 	var origin := _frame_origin()
 	for body in simulation.bodies:
 		var points: Array[Vec2d] = []
@@ -279,6 +281,14 @@ func _fit_radius_for_frame() -> float:
 		for vessel in simulation.vessels:
 			var relative := _relative_state(vessel.position, vessel.velocity, origin)
 			max_radius = maxf(max_radius, relative.position.length())
+			var primary := _primary_for_vessel(vessel)
+			var orbit := _orbit_definition_for_vessel(vessel.id)
+			if primary != null and orbit != null:
+				var primary_relative := _relative_state(primary.position, primary.velocity, origin)
+				max_radius = maxf(
+					max_radius,
+					primary_relative.position.length() + orbit.characteristic_orbit_radius_m(primary.radius_m)
+				)
 		return maxf(max_radius * SYSTEM_FIT_MARGIN, 1.0)
 
 	var body := _find_body(frame_id)
@@ -287,11 +297,20 @@ func _fit_radius_for_frame() -> float:
 	var orbit_radius := 0.0
 	for orbit in scenario.vessel_orbits:
 		if orbit.body_id == frame_id:
-			orbit_radius = maxf(orbit_radius, body.radius_m + orbit.altitude_m)
+			orbit_radius = maxf(orbit_radius, orbit.characteristic_orbit_radius_m(body.radius_m))
 	var fitted_radius := body.radius_m * BODY_ONLY_FIT_FACTOR
 	if orbit_radius > 0.0:
 		fitted_radius = maxf(orbit_radius, body.radius_m * 1.2)
 	return fitted_radius * BODY_FRAME_FIT_MARGIN
+
+
+func _orbit_definition_for_vessel(vessel_id: String) -> VesselOrbitDefinition:
+	if scenario == null:
+		return null
+	for orbit in scenario.vessel_orbits:
+		if orbit.id == vessel_id:
+			return orbit
+	return null
 
 
 func _layout_camera() -> void:

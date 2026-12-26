@@ -63,7 +63,8 @@ func test_warp_index_is_clamped_to_supported_levels() -> void:
 	assert_eq(host.warp_multiplier, 1.0)
 
 	host.set_warp_index(99)
-	assert_eq(host.warp_multiplier, 10000.0)
+	assert_eq(host.warp_multiplier, 1000000.0)
+	assert_eq(host.warp_level_index(), 6)
 
 
 func test_pausing_stops_time_and_emits_only_on_state_change() -> void:

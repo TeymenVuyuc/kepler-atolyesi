@@ -22,12 +22,14 @@ func _ready() -> void:
 
 	host.simulation_reset.connect(_on_simulation_reset)
 	host.steps_executed.connect(_on_steps_executed)
+	host.coast_advanced.connect(_on_coast_advanced)
+	host.event_triggered.connect(_on_event_triggered)
 	host.pause_changed.connect(_on_pause_changed)
 	host.warp_changed.connect(_on_warp_changed)
 
 	hud.set_scenario(result.scenario)
 	host.setup_scenario(result.scenario)
-	hud.set_warp(host.warp_multiplier)
+	_update_time_hud()
 	hud.set_paused(host.paused)
 
 
@@ -109,12 +111,45 @@ func _on_steps_executed(step_count: int) -> void:
 	_refresh_telemetry()
 
 
+func _on_coast_advanced(_advanced_time_s: float) -> void:
+	canvas.on_simulation_advanced()
+	_refresh_telemetry()
+
+
+func _on_event_triggered(_event: CoastEvent) -> void:
+	_update_time_hud()
+
+
 func _on_pause_changed(paused: bool) -> void:
 	hud.set_paused(paused)
+	_update_time_hud()
 
 
-func _on_warp_changed(multiplier: float) -> void:
-	hud.set_warp(multiplier)
+func _on_warp_changed(_multiplier: float) -> void:
+	_update_time_hud()
+
+
+func _update_time_hud() -> void:
+	if host.simulation == null:
+		return
+	hud.set_warp(host.effective_warp_multiplier())
+	hud.set_coast_mode(host.is_analytic_coasting())
+	if host.is_auto_slowing():
+		hud.set_time_mode("Otomatik yavaşlama", true, false)
+	elif host.is_analytic_coasting():
+		hud.set_time_mode("Kepler kıyısı · analitik yayılım", false, true)
+	else:
+		hud.set_time_mode("Canlı N-cisim · sabit adım", false, false)
+	var upcoming := host.next_event()
+	if upcoming == null:
+		hud.set_event_info("")
+		return
+	var remaining := maxf(upcoming.time_s - host.simulation.time_s, 0.0)
+	var clock_text := TelemetryFormat.format_duration(remaining).trim_prefix("T+ ")
+	hud.set_event_info(
+		"Sonraki olay: %s · %s" % [upcoming.label, clock_text],
+		host.is_auto_slowing()
+	)
 
 
 func _update_frame_label() -> void:
@@ -164,6 +199,7 @@ func _refresh_telemetry() -> void:
 		relative.velocity,
 		primary.standard_gravitational_parameter()
 	))
+	_update_time_hud()
 
 
 func _show_fatal_error(message: String) -> void:
