@@ -97,6 +97,37 @@ static func format_compact_distance(meters: float) -> String:
 	return "%s km" % format_scientific(meters / 1000.0)
 
 
+static func format_orbit_distance(meters: float) -> String:
+	if is_nan(meters) or is_inf(meters) and meters < 0.0:
+		return "—"
+	if is_inf(meters):
+		return "Sonsuz"
+	var kilometres := meters / 1000.0
+	var magnitude := absf(kilometres)
+	if magnitude >= 1.0e9:
+		return "%s km" % format_scientific(kilometres)
+	if magnitude >= 1000.0:
+		return "%s km" % format_integer_tr(roundi(kilometres))
+	return "%s km" % format_decimal_tr(kilometres, 1)
+
+
+static func format_period(seconds: float) -> String:
+	if not is_finite(seconds) or seconds < 0.0:
+		return "—"
+	if seconds < 60.0:
+		return "%s sn" % format_decimal_tr(seconds, 1)
+	if seconds < 3600.0:
+		return "%s dk" % format_decimal_tr(seconds / 60.0, 1)
+	if seconds < 86400.0:
+		var total_seconds := int(floor(seconds + 1e-9))
+		var hours := total_seconds / 3600
+		var minutes := (total_seconds % 3600) / 60
+		if minutes == 0:
+			return "%d sa" % hours
+		return "%d sa %02d dk" % [hours, minutes]
+	return "%s gün" % format_decimal_tr(seconds / 86400.0, 2)
+
+
 static func nice_length_m(target_meters: float) -> float:
 	## Largest 1/2/5 * 10^n value not exceeding target_meters (for a scale bar).
 	if target_meters <= 0.0 or not is_finite(target_meters):

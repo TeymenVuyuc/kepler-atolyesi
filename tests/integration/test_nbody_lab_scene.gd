@@ -47,11 +47,62 @@ func test_scene_loads_earth_moon_system_in_barycenter_view_with_initial_telemetr
 	assert_eq(hud.telemetry_labels["gravity"].text, "1,18")
 	assert_eq(hud.telemetry_labels["specific_energy"].text, "-10,85")
 
+	assert_eq(hud.orbit_labels["classification"].text, "Dairesel")
+	assert_eq(hud.orbit_labels["apoapsis"].text, "18.371 km")
+	assert_eq(hud.orbit_labels["periapsis"].text, "18.371 km")
+	assert_eq(hud.orbit_labels["period"].text, "6 sa 53 dk")
+	assert_eq(hud.orbit_labels["eccentricity"].text, "0,000000")
+	assert_eq(hud.orbit_labels["semi_major_axis"].text, "18.371 km")
+
 	assert_eq(hud.system_labels["com_drift"].text, "0,000 m")
 	assert_eq(hud.system_labels["momentum_drift"].text, "0 %")
 	assert_eq(hud.system_labels["energy_drift"].text, "0,0000 %")
 	assert_eq(canvas.trail.size(), 1)
 	assert_gt(canvas.camera.pixels_per_meter, 0.0)
+
+
+func test_predicted_orbit_follows_earth_in_barycenter_view_and_origin_in_earth_view() -> void:
+	var simulation := host.simulation
+	var earth := simulation.bodies[0]
+	var expected_radius := 18_371_000.0
+	var barycenter := ReferenceFrames.barycenter(simulation.bodies).position
+	var expected_center_in_system_view := earth.position.sub(barycenter)
+
+	var system_points := canvas.predicted_orbit_points()
+	assert_eq(system_points.size(), 161)
+	for point_index in range(0, system_points.size(), 8):
+		assert_almost_eq(
+			system_points[point_index].distance_to(expected_center_in_system_view),
+			expected_radius,
+			expected_radius * 1e-8
+		)
+
+	_push_action("sim_cycle_frame")
+	assert_eq(canvas.current_frame(), "earth")
+	var earth_points := canvas.predicted_orbit_points()
+	assert_eq(earth_points.size(), 161)
+	for point_index in range(0, earth_points.size(), 8):
+		assert_almost_eq(earth_points[point_index].length(), expected_radius, expected_radius * 1e-8)
+
+
+func test_hud_rail_fits_720p_and_orbit_panel_handles_radial_failure() -> void:
+	assert_lte(hud._rail.get_combined_minimum_size().y, 720.0,
+		"the telemetry rail must fit a 1280x720 window without overflowing")
+	assert_eq(hud.orbit_labels.size(), 6)
+
+	var radial_result := OrbitalElementsResult.failure(
+		OrbitalElementsResult.Status.RADIAL, "radial_orbit", "zero angular momentum"
+	)
+	hud.update_orbit_summary(radial_result)
+	assert_eq(hud.orbit_labels["classification"].text, "Radyal")
+	for key in ["apoapsis", "periapsis", "period", "eccentricity", "semi_major_axis"]:
+		assert_eq(hud.orbit_labels[key].text, "—", "radial orbits must not show stale values")
+
+	var invalid_result := OrbitalElementsResult.failure(
+		OrbitalElementsResult.Status.INVALID, "invalid_mu", "bad mu"
+	)
+	hud.update_orbit_summary(invalid_result)
+	assert_eq(hud.orbit_labels["classification"].text, "Geçersiz")
 
 
 func test_frame_action_cycles_barycenter_earth_moon_and_updates_camera() -> void:

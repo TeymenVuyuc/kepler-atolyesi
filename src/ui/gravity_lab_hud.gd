@@ -14,6 +14,7 @@ var flow_label: Label
 var frame_info_label: Label
 var pause_banner: PanelContainer
 var telemetry_labels: Dictionary = {}
+var orbit_labels: Dictionary = {}
 var system_labels: Dictionary = {}
 
 var _root: Control
@@ -22,7 +23,7 @@ var _annotation: Label
 var _rail: PanelContainer
 var _bottom_panel: PanelContainer
 var _flow_dot: ColorRect
-var _legend_box: VBoxContainer
+var _legend_box: GridContainer
 var _footer_note: Label
 var _view_size: Vector2 = Vector2(1280.0, 720.0)
 
@@ -96,6 +97,26 @@ func update_system_diagnostics(snapshot: Dictionary) -> void:
 	)
 
 
+func update_orbit_summary(result: OrbitalElementsResult) -> void:
+	if result != null and result.is_ok():
+		var elements := result.elements
+		orbit_labels["classification"].text = _orbit_classification_label(elements.classification)
+		orbit_labels["apoapsis"].text = TelemetryFormat.format_orbit_distance(elements.apoapsis_radius_m)
+		orbit_labels["periapsis"].text = TelemetryFormat.format_orbit_distance(elements.periapsis_radius_m)
+		orbit_labels["period"].text = TelemetryFormat.format_period(elements.orbital_period_s)
+		orbit_labels["eccentricity"].text = TelemetryFormat.format_decimal_tr(elements.eccentricity, 6)
+		orbit_labels["semi_major_axis"].text = TelemetryFormat.format_orbit_distance(
+			elements.semi_major_axis_m
+		)
+		return
+	var classification_text := "Geçersiz"
+	if result != null and result.status == OrbitalElementsResult.Status.RADIAL:
+		classification_text = "Radyal"
+	orbit_labels["classification"].text = classification_text
+	for key in ["apoapsis", "periapsis", "period", "eccentricity", "semi_major_axis"]:
+		orbit_labels[key].text = "—"
+
+
 func set_warp(multiplier: float) -> void:
 	warp_label.text = TelemetryFormat.format_warp(multiplier)
 
@@ -116,6 +137,19 @@ func set_paused(paused: bool) -> void:
 		flow_label.add_theme_color_override("font_color", UiTokens.COLOR_TELEMETRY)
 		_flow_dot.color = UiTokens.COLOR_TELEMETRY
 		warp_label.add_theme_color_override("font_color", UiTokens.COLOR_ACCENT)
+
+
+func _orbit_classification_label(classification: OrbitalElements.Classification) -> String:
+	match classification:
+		OrbitalElements.Classification.CIRCULAR:
+			return "Dairesel"
+		OrbitalElements.Classification.ELLIPTIC:
+			return "Elips"
+		OrbitalElements.Classification.PARABOLIC:
+			return "Parabol"
+		OrbitalElements.Classification.HYPERBOLIC:
+			return "Hiperbol"
+	return "—"
 
 
 func _load_fonts() -> void:
@@ -251,7 +285,7 @@ func _build_rail() -> void:
 	warp_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	rail_box.add_child(warp_row)
 
-	warp_label = _make_label("1.000×", _mono_semibold, 44, UiTokens.COLOR_ACCENT)
+	warp_label = _make_label("1.000×", _mono_semibold, 40, UiTokens.COLOR_ACCENT)
 	warp_row.add_child(warp_label)
 
 	var warp_caption := _make_label("zaman hızı", _sans_500, 13, UiTokens.COLOR_TEXT_MUTED)
@@ -259,7 +293,7 @@ func _build_rail() -> void:
 	warp_caption.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	warp_row.add_child(warp_caption)
 
-	rail_box.add_child(_make_spacer(7))
+	rail_box.add_child(_make_spacer(6))
 	rail_box.add_child(_make_hairline(UiTokens.COLOR_LINE))
 
 	# Vessel telemetry rows, measured relative to the vessel's primary body.
@@ -277,6 +311,7 @@ func _build_rail() -> void:
 		if definition_index < definitions.size() - 1:
 			rail_box.add_child(_make_hairline(Color(UiTokens.COLOR_LINE, 0.62)))
 
+	_build_orbit_panel(rail_box)
 	_build_system_diagnostics(rail_box)
 
 	var growing_spacer := Control.new()
@@ -284,11 +319,13 @@ func _build_rail() -> void:
 	growing_spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	rail_box.add_child(growing_spacer)
 
-	_legend_box = VBoxContainer.new()
-	_legend_box.name = "Legend"
-	_legend_box.add_theme_constant_override("separation", 4)
-	_legend_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	rail_box.add_child(_legend_box)
+	var legend_grid := GridContainer.new()
+	legend_grid.columns = 2
+	legend_grid.add_theme_constant_override("h_separation", 10)
+	legend_grid.add_theme_constant_override("v_separation", 4)
+	legend_grid.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	rail_box.add_child(legend_grid)
+	_legend_box = legend_grid
 
 	rail_box.add_child(_make_spacer(8))
 	# Keep this label single-line: autowrap inside a no-width container reports a
@@ -297,9 +334,29 @@ func _build_rail() -> void:
 	rail_box.add_child(_footer_note)
 
 
+func _build_orbit_panel(rail_box: VBoxContainer) -> void:
+	rail_box.add_child(_make_hairline(Color(UiTokens.COLOR_LINE, 0.62)))
+	var orbit_margin := _make_margin(0, 6, 0, 0)
+	rail_box.add_child(orbit_margin)
+
+	var orbit_box := VBoxContainer.new()
+	orbit_box.name = "OrbitPanel"
+	orbit_box.add_theme_constant_override("separation", 2)
+	orbit_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	orbit_margin.add_child(orbit_box)
+
+	orbit_box.add_child(_make_label("Yörünge", _sans_600, 11, UiTokens.COLOR_TEXT_MUTED))
+	_add_compact_row(orbit_box, orbit_labels, "classification", "Sınıf", UiTokens.COLOR_TEXT)
+	_add_compact_row(orbit_box, orbit_labels, "apoapsis", "Apoapsis")
+	_add_compact_row(orbit_box, orbit_labels, "periapsis", "Periapsis")
+	_add_compact_row(orbit_box, orbit_labels, "period", "Periyot")
+	_add_compact_row(orbit_box, orbit_labels, "eccentricity", "Dış merkezlik")
+	_add_compact_row(orbit_box, orbit_labels, "semi_major_axis", "Yarı-büyük eksen")
+
+
 func _build_system_diagnostics(rail_box: VBoxContainer) -> void:
 	rail_box.add_child(_make_hairline(Color(UiTokens.COLOR_LINE, 0.62)))
-	var system_margin := _make_margin(0, 7, 0, 0)
+	var system_margin := _make_margin(0, 6, 0, 0)
 	rail_box.add_child(system_margin)
 
 	var system_box := VBoxContainer.new()
@@ -309,12 +366,18 @@ func _build_system_diagnostics(rail_box: VBoxContainer) -> void:
 	system_margin.add_child(system_box)
 
 	system_box.add_child(_make_label("Sistem", _sans_600, 11, UiTokens.COLOR_TEXT_MUTED))
-	_add_system_row(system_box, "com_drift", "Kütle merkezi sapması")
-	_add_system_row(system_box, "momentum_drift", "Σp sapması")
-	_add_system_row(system_box, "energy_drift", "Enerji sapması")
+	_add_compact_row(system_box, system_labels, "com_drift", "Kütle merkezi sapması")
+	_add_compact_row(system_box, system_labels, "momentum_drift", "Σp sapması")
+	_add_compact_row(system_box, system_labels, "energy_drift", "Enerji sapması")
 
 
-func _add_system_row(parent: VBoxContainer, key: String, caption: String) -> void:
+func _add_compact_row(
+	parent: VBoxContainer,
+	target_labels: Dictionary,
+	key: String,
+	caption: String,
+	value_color: Color = UiTokens.COLOR_TEXT_MUTED
+) -> void:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 8)
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -323,11 +386,11 @@ func _add_system_row(parent: VBoxContainer, key: String, caption: String) -> voi
 	var caption_label := _make_label(caption, _sans_400, 11, UiTokens.COLOR_TEXT_DIM)
 	row.add_child(caption_label)
 
-	var value_label := _make_label("—", _mono_regular, 11, UiTokens.COLOR_TEXT_MUTED)
+	var value_label := _make_label("—", _mono_regular, 11, value_color)
 	value_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	value_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(value_label)
-	system_labels[key] = value_label
+	target_labels[key] = value_label
 
 
 func _rebuild_legend(scenario: ScenarioData) -> void:
@@ -369,8 +432,8 @@ func _legend_color_for_style(style: String) -> Color:
 
 func _add_telemetry_row(parent: VBoxContainer, key: String, caption: String, unit: String) -> void:
 	var row_margin := MarginContainer.new()
-	row_margin.add_theme_constant_override("margin_top", 7)
-	row_margin.add_theme_constant_override("margin_bottom", 7)
+	row_margin.add_theme_constant_override("margin_top", 5)
+	row_margin.add_theme_constant_override("margin_bottom", 5)
 	row_margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	parent.add_child(row_margin)
 
@@ -386,17 +449,17 @@ func _add_telemetry_row(parent: VBoxContainer, key: String, caption: String, uni
 	value_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_child(value_row)
 
-	var value_label := _make_label("0", _mono_medium, 23, UiTokens.COLOR_TEXT)
+	var value_label := _make_label("0", _mono_medium, 21, UiTokens.COLOR_TEXT)
 	value_row.add_child(value_label)
 	telemetry_labels[key] = value_label
 
 	if not unit.is_empty():
-		var unit_label := _make_label(unit, _mono_regular, 12, UiTokens.COLOR_TEXT_DIM)
+		var unit_label := _make_label(unit, _mono_regular, 11, UiTokens.COLOR_TEXT_DIM)
 		unit_label.size_flags_vertical = Control.SIZE_SHRINK_END
 		value_row.add_child(unit_label)
 
 
-func _make_legend_row(parent: VBoxContainer, swatch: Control, caption: String) -> Label:
+func _make_legend_row(parent: Container, swatch: Control, caption: String) -> Label:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 9)
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE

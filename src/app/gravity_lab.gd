@@ -159,6 +159,11 @@ func _refresh_telemetry() -> void:
 		"momentum_relative_error": simulation.linear_momentum_relative_error(),
 		"energy_drift_fraction": simulation.relative_energy_drift(),
 	})
+	hud.update_orbit_summary(OrbitalMechanics.elements_from_state(
+		relative.position,
+		relative.velocity,
+		primary.standard_gravitational_parameter()
+	))
 
 
 func _show_fatal_error(message: String) -> void:

@@ -46,8 +46,29 @@ func test_scene_starts_with_loaded_scenario_hud_and_initial_telemetry() -> void:
 	assert_eq(hud.telemetry_labels["speed"].text, "4.658")
 	assert_eq(hud.telemetry_labels["gravity"].text, "1,18")
 	assert_eq(hud.telemetry_labels["specific_energy"].text, "-10,85")
+	assert_eq(hud.orbit_labels["classification"].text, "Dairesel")
+	assert_eq(hud.orbit_labels["apoapsis"].text, "18.371 km")
+	assert_eq(hud.orbit_labels["periapsis"].text, "18.371 km")
+	assert_eq(hud.orbit_labels["period"].text, "6 sa 53 dk")
+	assert_eq(hud.orbit_labels["eccentricity"].text, "0,000000")
+	assert_eq(hud.orbit_labels["semi_major_axis"].text, "18.371 km")
 	assert_eq(canvas.trail.size(), 1)
 	assert_gt(canvas.camera.pixels_per_meter, 0.0)
+
+
+func test_predicted_orbit_is_a_full_conic_around_earth() -> void:
+	var points := canvas.predicted_orbit_points()
+	var expected_radius := 6_371_000.0 + 12_000_000.0
+
+	assert_eq(points.size(), 161)
+	for point_index in range(0, points.size(), 8):
+		assert_almost_eq(
+			points[point_index].length(),
+			expected_radius,
+			expected_radius * 1e-8,
+			"predicted conic must stay on the circular orbit"
+		)
+	assert_lt(points[0].distance_to(points[points.size() - 1]), expected_radius * 1e-12)
 
 
 func test_advancing_simulation_updates_clock_telemetry_and_trail() -> void:

@@ -1,14 +1,14 @@
 [CmdletBinding()]
 param(
     [string]$Scene = 'res://scenes/nbody_lab.tscn',
-    [string]$Output = 'res://docs/screenshots/phase-02-earth-moon.png',
-    [int]$Calls = 720,
-    [int]$Steps = 300,
+    [string]$Output = 'res://docs/screenshots/phase-03-system.png',
+    [int]$Calls = 60,
+    [int]$Steps = 2000,
     [int]$FinalWarpIndex = 3,
-    [string]$SecondOutput = 'res://docs/screenshots/phase-02-earth-frame.png',
+    [string]$SecondOutput = 'res://docs/screenshots/phase-03-orbit-earth.png',
     [int]$SecondCycles = 1,
-    [int]$SecondCalls = 250,
-    [int]$SecondSteps = 240
+    [int]$SecondCalls = 90,
+    [int]$SecondSteps = 250
 )
 
 $projectRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path

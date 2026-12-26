@@ -22,6 +22,8 @@ const MIN_GENERIC_VISUAL_RADIUS_PX := 4.0
 const EARTH_FULL_DETAIL_RADIUS_PX := 12.0
 const BODY_DETAIL_RADIUS_PX := 16.0
 const VESSEL_ICON_MIN_SEPARATION_PX := 24.0
+const PREDICTED_ORBIT_MIN_RADIUS_PX := 18.0
+const PREDICTED_ORBIT_SEGMENTS := 160
 const BARYCENTER_FRAME := "barycenter"
 
 const MOON_CRATERS := [
@@ -41,6 +43,7 @@ var trail: Array[Vec2d] = []
 var _body_trails: Dictionary = {}
 var _next_trail_step: int = 0
 var _trail_step_interval: int = 30
+var _fit_radius_m: float = 1.0
 var _view_size: Vector2 = Vector2(1280.0, 720.0)
 var _stars: Array[Dictionary] = []
 var _land_masses: Array[PackedVector2Array] = []
@@ -186,6 +189,45 @@ func _find_body(body_id: String) -> CelestialBodyState:
 	return null
 
 
+func _primary_for_vessel(vessel: VesselState) -> CelestialBodyState:
+	var primary := _find_body(vessel.primary_body_id)
+	if primary == null and simulation != null and not simulation.bodies.is_empty():
+		primary = simulation.bodies[0]
+	return primary
+
+
+func predicted_orbit_points() -> Array[Vec2d]:
+	## Osculating conic of the first vessel around its primary, expressed in the
+	## current view frame's coordinates. Empty when elements are undefined.
+	var points: Array[Vec2d] = []
+	if simulation == null or scenario == null or simulation.vessels.is_empty():
+		return points
+	var vessel := simulation.vessels[0]
+	var primary := _primary_for_vessel(vessel)
+	if primary == null:
+		return points
+	var origin := _frame_origin()
+	var primary_relative := _relative_state(primary.position, primary.velocity, origin)
+	var relative := ReferenceFrames.to_body_centered(
+		FrameState.new(vessel.position, vessel.velocity), primary
+	)
+	var result := OrbitalMechanics.elements_from_state(
+		relative.position,
+		relative.velocity,
+		primary.standard_gravitational_parameter()
+	)
+	if not result.is_ok():
+		return points
+	var elements := result.elements
+	var sample_radius := maxf(_fit_radius_m * 1.35, elements.periapsis_radius_m * 1.05)
+	var local_points := OrbitalMechanics.sample_conic(
+		elements, sample_radius, PREDICTED_ORBIT_SEGMENTS
+	)
+	for local_point in local_points:
+		points.append(primary_relative.position.add(local_point))
+	return points
+
+
 func _frame_origin() -> FrameState:
 	if simulation == null or simulation.bodies.is_empty():
 		return FrameState.new()
@@ -260,12 +302,13 @@ func _layout_camera() -> void:
 	var half_extent_x := minf(view_center.x - MARGIN_LEFT, chart.size.x - view_center.x - MARGIN_LEFT)
 	var half_extent_y := minf(view_center.y - MARGIN_TOP, chart.size.y - view_center.y - MARGIN_BOTTOM)
 	var fit_half_extent := maxf(80.0, minf(half_extent_x, half_extent_y))
+	_fit_radius_m = _fit_radius_for_frame()
 	camera.configure(
 		_view_size,
 		view_center,
 		fit_half_extent,
 		Vec2d.zero(),
-		_fit_radius_for_frame()
+		_fit_radius_m
 	)
 
 
@@ -328,6 +371,7 @@ func _draw() -> void:
 			_draw_body_glow(center_px, visual_radius_px, style)
 
 	_draw_body_trails()
+	_draw_predicted_orbit()
 	_draw_vessel_trail_if_readable()
 
 	for body in simulation.bodies:
@@ -340,9 +384,9 @@ func _draw() -> void:
 			_draw_body(body, style, center_px, true_radius_px, visual_radius_px, chart)
 
 	for vessel in simulation.vessels:
-		var primary := _find_body(vessel.primary_body_id)
+		var primary := _primary_for_vessel(vessel)
 		if primary == null:
-			primary = simulation.bodies[0]
+			continue
 		var primary_relative := _relative_state(primary.position, primary.velocity, origin)
 		var vessel_relative := _relative_state(vessel.position, vessel.velocity, origin)
 		_draw_vessel(
@@ -535,16 +579,42 @@ func _draw_body_trails() -> void:
 		_draw_trail_points(points, _trail_color(style), 1.6, 0.04, 0.60)
 
 
+func _draw_predicted_orbit() -> void:
+	if simulation == null or scenario == null or simulation.vessels.is_empty():
+		return
+	var vessel := simulation.vessels[0]
+	var primary := _primary_for_vessel(vessel)
+	if primary == null:
+		return
+	var origin := _frame_origin()
+	var primary_relative := _relative_state(primary.position, primary.velocity, origin)
+	var primary_px := camera.world_to_screen(primary_relative.position)
+	if not _is_near_chart(primary_px, 120.0):
+		return
+	var world_points := predicted_orbit_points()
+	if world_points.size() < 2:
+		return
+	var screen_points := PackedVector2Array()
+	var max_screen_radius := 0.0
+	for world_point in world_points:
+		var screen_point := camera.world_to_screen(world_point)
+		screen_points.append(screen_point)
+		max_screen_radius = maxf(max_screen_radius, screen_point.distance_to(primary_px))
+	if max_screen_radius < PREDICTED_ORBIT_MIN_RADIUS_PX:
+		return
+	draw_polyline(screen_points, Color(UiTokens.COLOR_TELEMETRY, 0.52), 1.3, true)
+
+
 func _draw_vessel_trail_if_readable() -> void:
 	# In system view a low orbit collapses into a tiny amber ring around its
 	# primary that reads as clutter rather than a trajectory. Only draw the
 	# vessel trail when its orbit is large enough on screen to be legible.
 	if not simulation.vessels.is_empty():
 		var vessel := simulation.vessels[0]
-		var primary := _find_body(vessel.primary_body_id)
+		var primary := _primary_for_vessel(vessel)
 		if primary != null:
 			var separation_m := vessel.position.distance_to(primary.position)
-			if separation_m * camera.pixels_per_meter < 18.0:
+			if separation_m * camera.pixels_per_meter < PREDICTED_ORBIT_MIN_RADIUS_PX:
 				return
 	_draw_trail()
 

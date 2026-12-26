@@ -65,6 +65,28 @@ func test_compact_distance_switches_units_at_sensible_thresholds() -> void:
 	assert_eq(TelemetryFormat.format_compact_distance(1.5e9), "1,50e+6 km")
 
 
+func test_orbit_distance_formats_signed_kilometres_and_infinities() -> void:
+	assert_eq(TelemetryFormat.format_orbit_distance(19_840_000.0), "19.840 km")
+	assert_eq(TelemetryFormat.format_orbit_distance(18_371_000.0), "18.371 km")
+	assert_eq(TelemetryFormat.format_orbit_distance(500_000.0), "500,0 km")
+	assert_eq(TelemetryFormat.format_orbit_distance(-12_345_000.0), "-12.345 km")
+	assert_eq(TelemetryFormat.format_orbit_distance(1.5e12), "1,50e+9 km")
+	assert_eq(TelemetryFormat.format_orbit_distance(INF), "Sonsuz")
+	assert_eq(TelemetryFormat.format_orbit_distance(-INF), "—")
+	assert_eq(TelemetryFormat.format_orbit_distance(NAN), "—")
+
+
+func test_period_formatting_picks_seconds_minutes_hours_or_days() -> void:
+	assert_eq(TelemetryFormat.format_period(45.0), "45,0 sn")
+	assert_eq(TelemetryFormat.format_period(1000.0), "16,7 dk")
+	assert_eq(TelemetryFormat.format_period(24_780.44), "6 sa 53 dk")
+	assert_eq(TelemetryFormat.format_period(3600.0), "1 sa")
+	assert_eq(TelemetryFormat.format_period(3660.0), "1 sa 01 dk")
+	assert_eq(TelemetryFormat.format_period(2_357_391.0), "27,28 gün")
+	assert_eq(TelemetryFormat.format_period(INF), "—")
+	assert_eq(TelemetryFormat.format_period(NAN), "—")
+
+
 func test_nice_scale_bar_length_uses_1_2_5_steps() -> void:
 	assert_almost_eq(TelemetryFormat.nice_length_m(150.0), 100.0, 1e-9)
 	assert_almost_eq(TelemetryFormat.nice_length_m(3000.0), 2000.0, 1e-9)
