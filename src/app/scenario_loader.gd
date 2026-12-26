@@ -7,7 +7,7 @@ extends RefCounted
 ## type-checked, range-checked, and cross-referenced before use.
 
 const SUPPORTED_SCHEMA_VERSION := 1
-const WARP_LEVELS: Array[float] = [1.0, 10.0, 100.0, 1000.0, 10000.0]
+const WARP_LEVELS: Array[float] = [1.0, 10.0, 100.0, 1000.0, 10000.0, 100000.0, 1000000.0]
 const DEFAULT_TRAIL_INTERVAL_S := 30.0
 const FIT_MARGIN := 1.08
 const BARYCENTER_FRAME := "barycenter"
@@ -102,6 +102,8 @@ static func _parse_root(root: Dictionary, errors: Array[String]) -> ScenarioData
 				if orbit != null:
 					scenario.vessel_orbits.append(orbit)
 			vessel_index += 1
+
+	_parse_watch_events(root, scenario, seen_vessel_ids, seen_body_ids, errors)
 
 	var default_frame := _read_optional_string(
 		root, "default_frame", BARYCENTER_FRAME, "scenario", errors
@@ -218,12 +220,120 @@ static func _parse_vessel(
 	var body_id := _read_required_string(orbit, "body", orbit_context, errors)
 	if not body_id.is_empty() and not body_ids.has(body_id):
 		errors.append("%s: orbit references unknown body '%s'" % [orbit_context, body_id])
-	var altitude_m := _read_non_negative_number(orbit, "altitude_m", orbit_context, errors)
-	var phase_rad := _read_optional_number(orbit, "phase_rad", 0.0, orbit_context, errors)
+
+	var definition := VesselOrbitDefinition.new(vessel_id, display_name, body_id)
+	var is_elliptic := orbit.has("eccentricity") or orbit.has("periapsis_altitude_m")
+	if is_elliptic:
+		if orbit.has("altitude_m"):
+			errors.append("%s: elliptic orbit must use 'periapsis_altitude_m', not 'altitude_m'" % orbit_context)
+		if orbit.has("phase_rad"):
+			errors.append("%s: 'phase_rad' is not supported for elliptic orbits (they start at periapsis)" % orbit_context)
+		definition.mode = VesselOrbitDefinition.MODE_ELLIPTIC
+		definition.altitude_m = _read_non_negative_number(orbit, "periapsis_altitude_m", orbit_context, errors)
+		var eccentricity: Variant = _read_required_number(orbit, "eccentricity", orbit_context, errors)
+		if eccentricity != null:
+			var e := float(eccentricity)
+			if e < 0.0 or e >= 1.0:
+				errors.append("%s: 'eccentricity' must satisfy 0 <= e < 1 for a bound elliptic orbit" % orbit_context)
+			else:
+				definition.eccentricity = e
+		definition.periapsis_argument_rad = _read_optional_number(
+			orbit, "periapsis_argument_rad", 0.0, orbit_context, errors
+		)
+		if orbit.has("retrograde"):
+			var retrograde_value: Variant = orbit["retrograde"]
+			if typeof(retrograde_value) != TYPE_BOOL:
+				errors.append("%s: 'retrograde' must be a boolean" % orbit_context)
+			else:
+				definition.retrograde = bool(retrograde_value)
+	else:
+		definition.mode = VesselOrbitDefinition.MODE_CIRCULAR
+		definition.altitude_m = _read_non_negative_number(orbit, "altitude_m", orbit_context, errors)
+		definition.phase_rad = _read_optional_number(orbit, "phase_rad", 0.0, orbit_context, errors)
 
 	if errors.size() > errors_before:
 		return null
-	return VesselOrbitDefinition.new(vessel_id, display_name, body_id, altitude_m, phase_rad)
+	return definition
+
+
+static func _parse_watch_events(
+	root: Dictionary,
+	scenario: ScenarioData,
+	vessel_ids: Dictionary,
+	body_ids: Dictionary,
+	errors: Array[String]
+) -> void:
+	if not root.has("watch_events"):
+		return
+	var events_value: Variant = root["watch_events"]
+	if typeof(events_value) != TYPE_ARRAY:
+		errors.append("scenario: 'watch_events' must be an array")
+		return
+	var seen_event_ids: Dictionary = {}
+	var event_index := 0
+	for raw_event in events_value:
+		var context := "watch_events[%d]" % event_index
+		event_index += 1
+		if typeof(raw_event) != TYPE_DICTIONARY:
+			errors.append("%s: must be an object" % context)
+			continue
+		var event: Dictionary = raw_event
+		var errors_before := errors.size()
+
+		var event_id := _read_required_string(event, "id", context, errors)
+		if not event_id.is_empty():
+			if seen_event_ids.has(event_id):
+				errors.append("%s: duplicate watch event id '%s'" % [context, event_id])
+			else:
+				seen_event_ids[event_id] = true
+
+		var kind := _read_required_string(event, "kind", context, errors)
+		if not kind.is_empty() and kind != "radius_crossing":
+			errors.append(
+				"%s: unsupported watch event kind '%s' (supported: radius_crossing)" % [context, kind]
+			)
+
+		var vessel_id := _read_required_string(event, "vessel", context, errors)
+		if not vessel_id.is_empty() and not vessel_ids.has(vessel_id):
+			errors.append("%s: watch event references unknown vessel '%s'" % [context, vessel_id])
+		var body_id := _read_required_string(event, "body", context, errors)
+		if not body_id.is_empty() and not body_ids.has(body_id):
+			errors.append("%s: watch event references unknown body '%s'" % [context, body_id])
+
+		var radius_m := _read_positive_number(event, "radius_m", context, errors)
+		var direction := CoastEvent.DIRECTION_ANY
+		if event.has("direction"):
+			var direction_text := _read_required_string(event, "direction", context, errors)
+			match direction_text:
+				"inbound":
+					direction = CoastEvent.DIRECTION_INBOUND
+				"outbound":
+					direction = CoastEvent.DIRECTION_OUTBOUND
+				"any":
+					direction = CoastEvent.DIRECTION_ANY
+				_:
+					if not direction_text.is_empty():
+						errors.append(
+							"%s: 'direction' must be one of inbound, outbound, any" % context
+						)
+		var label := _read_optional_string(event, "label", "", context, errors)
+		if event.has("label") and label.strip_edges().is_empty():
+			errors.append("%s: 'label' must not be empty when provided" % context)
+		if label.is_empty():
+			label = event_id
+
+		if errors.size() > errors_before:
+			continue
+		scenario.watch_events.append(CoastEvent.create(
+			CoastEvent.Kind.RADIUS_CROSSING,
+			event_id,
+			label,
+			vessel_id,
+			body_id,
+			0.0,
+			radius_m,
+			direction
+		))
 
 
 static func _compute_fit_radius(scenario: ScenarioData) -> float:
@@ -236,8 +346,13 @@ static func _compute_fit_radius(scenario: ScenarioData) -> float:
 	for orbit in scenario.vessel_orbits:
 		for body in scenario.bodies:
 			if body.id == orbit.body_id:
-				var orbit_radius := body.radius_m + orbit.altitude_m
-				var orbit_position := body.position.add(Vec2d.from_polar(orbit_radius, orbit.phase_rad))
+				var orbit_radius := orbit.characteristic_orbit_radius_m(body.radius_m)
+				var orbit_direction := orbit.phase_rad
+				if orbit.is_elliptic():
+					orbit_direction = orbit.periapsis_argument_rad + PI
+				var orbit_position := body.position.add(Vec2d.from_polar(
+					orbit_radius, orbit_direction
+				))
 				max_radius = maxf(max_radius, orbit_position.distance_to(barycenter))
 				break
 	return max_radius

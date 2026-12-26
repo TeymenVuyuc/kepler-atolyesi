@@ -17,6 +17,7 @@ var default_frame: String = "barycenter"
 var bodies: Array[CelestialBodyState] = []
 var vessel_orbits: Array[VesselOrbitDefinition] = []
 var body_styles: Dictionary = {}
+var watch_events: Array[CoastEvent] = []
 
 
 func focus_body() -> CelestialBodyState:
@@ -47,6 +48,25 @@ func build_simulation() -> Simulation:
 	for orbit in vessel_orbits:
 		var primary: CelestialBodyState = bodies_by_id[orbit.body_id]
 		var orbit_radius := primary.radius_m + orbit.altitude_m
+		if orbit.is_elliptic():
+			var speed_at_periapsis := sqrt(
+				primary.standard_gravitational_parameter() * (1.0 + orbit.eccentricity) / orbit_radius
+			)
+			var radial := Vec2d.from_polar(orbit_radius, orbit.periapsis_argument_rad)
+			var tangent_angle := orbit.periapsis_argument_rad + (
+				-PI * 0.5 if orbit.retrograde else PI * 0.5
+			)
+			var tangent := Vec2d.from_polar(1.0, tangent_angle)
+			vessel_states.append(VesselState.new(
+				orbit.id,
+				orbit.display_name,
+				primary.position.add(radial),
+				primary.velocity.add(tangent.scale(speed_at_periapsis)),
+				null,
+				primary.id
+			))
+			continue
+
 		var circular_speed := sqrt(primary.standard_gravitational_parameter() / orbit_radius)
 		var radial := Vec2d.from_polar(orbit_radius, orbit.phase_rad)
 		var tangent := Vec2d.from_polar(1.0, orbit.phase_rad + PI * 0.5)

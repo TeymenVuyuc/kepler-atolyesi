@@ -35,7 +35,7 @@ func _init(
 	fixed_dt_s = maxf(p_fixed_dt_s, 1e-6)
 	gravity_field = p_gravity_field if p_gravity_field != null else GravityField.new()
 	integrator = p_integrator if p_integrator != null else VelocityVerletIntegrator.new()
-	_refresh_accelerations()
+	refresh_accelerations()
 	_capture_initial_diagnostics()
 
 
@@ -139,7 +139,10 @@ func center_of_mass_drift_m() -> float:
 	return center_of_mass().distance_to(expected)
 
 
-func _refresh_accelerations() -> void:
+func refresh_accelerations() -> void:
+	## Recomputes cached body/vessel accelerations at the current positions.
+	## Analytic coasting calls this after a jump so a later return to live
+	## Velocity Verlet starts with consistent acceleration caches.
 	var body_accelerations := gravity_field.accelerations_for_bodies(bodies)
 	for body_index in range(bodies.size()):
 		var body := bodies[body_index]

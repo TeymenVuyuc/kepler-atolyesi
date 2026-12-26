@@ -2,6 +2,7 @@ extends GutTest
 
 const SCENARIO_PATH := "res://data/scenarios/gravity_lab.json"
 const EARTH_MOON_PATH := "res://data/scenarios/earth_moon_lab.json"
+const KEPLER_COAST_PATH := "res://data/scenarios/kepler_coast_lab.json"
 const EARTH_MOON_DISTANCE_M := 384_400_000.0
 const EARTH_MASS_KG := 5.9722e24
 const MOON_MASS_KG := 7.342e22
@@ -249,6 +250,166 @@ func test_earth_moon_lab_scenario_loads_with_two_dynamic_bodies() -> void:
 	assert_eq(scenario.frame_options(), ["barycenter", "earth", "moon"])
 	assert_eq(scenario.default_warp, 1000.0)
 	assert_gt(scenario.fit_radius_m, 400_000_000.0)
+
+
+func test_high_warp_supports_up_to_one_million_times() -> void:
+	for warp in [100000.0, 1000000.0]:
+		var result := _parse_modified(func(data: Dictionary) -> void:
+			data["simulation"]["default_warp"] = warp
+		)
+		assert_true(result.is_ok(), result.error)
+		assert_eq(result.scenario.default_warp, warp)
+
+
+func test_elliptic_orbit_spec_starts_at_periapsis_with_correct_apoapsis() -> void:
+	var result := _parse_modified(func(data: Dictionary) -> void:
+		data["vessels"][0]["orbit"] = {
+			"body": "earth",
+			"periapsis_altitude_m": 41_629_000.0,
+			"eccentricity": 0.6,
+			"periapsis_argument_rad": 0.0,
+		}
+	)
+
+	assert_true(result.is_ok(), result.error)
+	var orbit := result.scenario.vessel_orbits[0]
+	assert_eq(orbit.mode, VesselOrbitDefinition.MODE_ELLIPTIC)
+	assert_almost_eq(orbit.eccentricity, 0.6, 1e-15)
+	assert_almost_eq(orbit.characteristic_orbit_radius_m(6_371_000.0), 192_000_000.0, 1e-6)
+
+	var simulation := result.scenario.build_simulation()
+	var vessel := simulation.vessels[0]
+	var earth := simulation.bodies[0]
+	var periapsis_radius := 6_371_000.0 + 41_629_000.0
+	var expected_speed := sqrt(
+		earth.standard_gravitational_parameter() * 1.6 / periapsis_radius
+	)
+	assert_almost_eq(vessel.position.length(), periapsis_radius, 1e-6)
+	assert_almost_eq(vessel.velocity.x, 0.0, 1e-9)
+	assert_almost_eq(vessel.velocity.y, expected_speed, 1e-9)
+	var elements := OrbitalMechanics.elements_from_state(
+		reference_relative_position(vessel, earth),
+		reference_relative_velocity(vessel, earth),
+		earth.standard_gravitational_parameter()
+	).elements
+	assert_eq(elements.classification, OrbitalElements.Classification.ELLIPTIC)
+	assert_almost_eq(elements.eccentricity, 0.6, 1e-12)
+	assert_almost_eq(elements.semi_major_axis_m, 120_000_000.0, 1e3)
+	assert_almost_eq(elements.apoapsis_radius_m, 192_000_000.0, 1e3)
+
+
+func reference_relative_position(vessel: VesselState, body: CelestialBodyState) -> Vec2d:
+	return vessel.position.sub(body.position)
+
+
+func reference_relative_velocity(vessel: VesselState, body: CelestialBodyState) -> Vec2d:
+	return vessel.velocity.sub(body.velocity)
+
+
+func test_elliptic_orbit_validation_rejects_bad_fields() -> void:
+	var mixed_fields := _parse_modified(func(data: Dictionary) -> void:
+		data["vessels"][0]["orbit"]["eccentricity"] = 0.6
+	)
+	assert_false(mixed_fields.is_ok())
+	assert_true(mixed_fields.error.contains("periapsis_altitude_m"), mixed_fields.error)
+
+	var unbound := _parse_modified(func(data: Dictionary) -> void:
+		data["vessels"][0]["orbit"] = {
+			"body": "earth", "periapsis_altitude_m": 1_000_000.0, "eccentricity": 1.0,
+		}
+	)
+	assert_false(unbound.is_ok())
+	assert_true(unbound.error.contains("eccentricity"), unbound.error)
+
+	var negative_altitude := _parse_modified(func(data: Dictionary) -> void:
+		data["vessels"][0]["orbit"] = {
+			"body": "earth", "periapsis_altitude_m": -5.0, "eccentricity": 0.2,
+		}
+	)
+	assert_false(negative_altitude.is_ok())
+	assert_true(negative_altitude.error.contains("periapsis_altitude_m"), negative_altitude.error)
+
+	var bad_retrograde := _parse_modified(func(data: Dictionary) -> void:
+		data["vessels"][0]["orbit"] = {
+			"body": "earth", "periapsis_altitude_m": 1_000_000.0,
+			"eccentricity": 0.2, "retrograde": "yes",
+		}
+	)
+	assert_false(bad_retrograde.is_ok())
+	assert_true(bad_retrograde.error.contains("retrograde"), bad_retrograde.error)
+
+
+func test_watch_events_are_loaded_and_validated() -> void:
+	var valid_event := {
+		"id": "atmosphere_boundary", "kind": "radius_crossing", "vessel": "satellite",
+		"body": "earth", "radius_m": 6_500_000.0, "direction": "inbound", "label": "Atmosfer",
+	}
+	var valid := _parse_modified(func(data: Dictionary) -> void:
+		data["watch_events"] = [valid_event.duplicate(true)]
+	)
+	assert_true(valid.is_ok(), valid.error)
+	assert_eq(valid.scenario.watch_events.size(), 1)
+	var event := valid.scenario.watch_events[0]
+	assert_eq(event.event_id, "atmosphere_boundary")
+	assert_eq(event.label, "Atmosfer")
+	assert_eq(event.radius_m, 6_500_000.0)
+	assert_eq(event.direction, CoastEvent.DIRECTION_INBOUND)
+
+	var unknown_vessel := _parse_modified(func(data: Dictionary) -> void:
+		var bad: Dictionary = valid_event.duplicate(true)
+		bad["vessel"] = "ghost"
+		data["watch_events"] = [bad]
+	)
+	assert_false(unknown_vessel.is_ok())
+	assert_true(unknown_vessel.error.contains("ghost"), unknown_vessel.error)
+
+	var bad_kind := _parse_modified(func(data: Dictionary) -> void:
+		var bad: Dictionary = valid_event.duplicate(true)
+		bad["kind"] = "docking"
+		data["watch_events"] = [bad]
+	)
+	assert_false(bad_kind.is_ok())
+	assert_true(bad_kind.error.contains("kind"), bad_kind.error)
+
+	var bad_direction := _parse_modified(func(data: Dictionary) -> void:
+		var bad: Dictionary = valid_event.duplicate(true)
+		bad["direction"] = "sideways"
+		data["watch_events"] = [bad]
+	)
+	assert_false(bad_direction.is_ok())
+	assert_true(bad_direction.error.contains("direction"), bad_direction.error)
+
+	var duplicate_id := _parse_modified(func(data: Dictionary) -> void:
+		var copy: Dictionary = valid_event.duplicate(true)
+		data["watch_events"] = [copy, copy.duplicate(true)]
+	)
+	assert_false(duplicate_id.is_ok())
+	assert_true(duplicate_id.error.contains("duplicate"), duplicate_id.error)
+
+
+func test_kepler_coast_lab_loads_eccentric_orbit_and_watch_event() -> void:
+	var result := ScenarioLoader.load_file(KEPLER_COAST_PATH)
+
+	assert_true(result.is_ok(), result.error)
+	var scenario := result.scenario
+	assert_eq(scenario.id, "kepler_coast_lab")
+	assert_eq(scenario.title, "Kepler Kıyı Laboratuvarı")
+	assert_eq(scenario.default_frame, "earth")
+	assert_eq(scenario.bodies.size(), 1)
+	assert_true(scenario.bodies[0].is_fixed)
+	assert_eq(scenario.vessel_orbits[0].mode, VesselOrbitDefinition.MODE_ELLIPTIC)
+	assert_almost_eq(scenario.vessel_orbits[0].eccentricity, 0.6, 1e-15)
+	assert_almost_eq(scenario.vessel_orbits[0].altitude_m, 41_629_000.0, 1e-6)
+	assert_eq(scenario.watch_events.size(), 1)
+	assert_eq(scenario.watch_events[0].event_id, "atmosphere_boundary")
+	assert_eq(scenario.watch_events[0].direction, CoastEvent.DIRECTION_INBOUND)
+	assert_gt(scenario.fit_radius_m, 190_000_000.0)
+
+	var simulation := scenario.build_simulation()
+	var next_event := CoastEventScheduler.new().next_event(simulation, scenario.watch_events)
+	assert_not_null(next_event)
+	assert_eq(next_event.kind, CoastEvent.Kind.APOAPSIS)
+	assert_lt(next_event.time_s, 210_000.0)
 
 
 func test_earth_moon_simulation_starts_in_a_zero_momentum_circular_binary() -> void:

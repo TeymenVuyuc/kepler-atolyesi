@@ -1,0 +1,47 @@
+{
+  "schema_version": 1,
+  "id": "kepler_coast_lab",
+  "title": "Kepler Kıyı Laboratuvarı",
+  "summary": "Eliptik yörünge · olaylar ve otomatik yavaşlama",
+  "default_frame": "earth",
+  "simulation": {
+    "fixed_dt_s": 1.0,
+    "default_warp": 1000.0,
+    "trail_sample_interval_s": 30.0
+  },
+  "bodies": [
+    {
+      "id": "earth",
+      "display_name": "Dünya",
+      "mass_kg": 5.9722e24,
+      "radius_m": 6371000.0,
+      "position_m": [0.0, 0.0],
+      "velocity_mps": [0.0, 0.0],
+      "is_fixed": true,
+      "visual_style": "earth"
+    }
+  ],
+  "vessels": [
+    {
+      "id": "probe",
+      "display_name": "Kıyı Sondası",
+      "orbit": {
+        "body": "earth",
+        "periapsis_altitude_m": 41629000.0,
+        "eccentricity": 0.6,
+        "periapsis_argument_rad": 0.0
+      }
+    }
+  ],
+  "watch_events": [
+    {
+      "id": "atmosphere_boundary",
+      "kind": "radius_crossing",
+      "vessel": "probe",
+      "body": "earth",
+      "radius_m": 60000000.0,
+      "direction": "inbound",
+      "label": "Atmosfer sınırı (53.629 km)"
+    }
+  ]
+}
