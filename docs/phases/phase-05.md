@@ -179,9 +179,11 @@ Asserts            3175
 - Testler `scripts/test.ps1` ile koşuldu; bu betik Godot içe aktarmasını
   tazeler ve uyarı/atlanmış dosya/sıfır test durumlarını hata sayar.
 
-> Not: Bu raporun yazıldığı andaki kapanış doğrulaması yalnızca çalışma ağacı
-> üzerinde yapıldı. Aşama kapanmadan önce commit sonrası temiz bir klonda
-> `scripts/test.ps1` tekrar koşulmalıdır.
+> Temiz klon doğrulaması: Aşama 5 kısmi commit'leri sonrası proje geçici bir
+> klasöre klonlanıp `scripts/test.ps1` orada koşuldu; sonuç yine **26 test
+> dosyası / 177 test / 3175 doğrulama**, çıkış kodu 0. Klon silindi. Bu, kısmi
+> aşamanın kapanış doğrulaması değil, devir anındaki çalışma ağacının temiz
+> klonda da yeşil olduğunun kanıtıdır.
 
 ## 5. Karşılaşılan Sorunlar ve Çözümler
 

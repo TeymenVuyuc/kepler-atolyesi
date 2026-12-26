@@ -661,6 +661,9 @@ git push -u origin main
   hemen önce/sonra; güncel sayıyı komutla tekrar doğrula).
 - Aşama 4 kapanışında temiz klon testi: 23 test dosyası / 164 test / 2991
   doğrulama, çıkış 0 (Aşama 4 commit'i `4aafedb`).
+- Devir anı temiz klon testi (Aşama 5 kısmi commit'leri sonrası, `.godot`
+  olmadan): **26 test dosyası / 177 test / 3175 doğrulama**, çıkış 0; `[perf]`
+  ortalama `1.606 ms`, azami `2.882 ms`. Klon silindi.
 - Aşama 4 duman testleri: `boot → nbody_lab`, `kepler_coast_lab.tscn`,
   `gravity_lab.tscn` çıkış 0; ekran görüntüleri:
   `docs/screenshots/phase-04-coast-high-warp.png`,
