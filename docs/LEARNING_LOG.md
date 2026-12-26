@@ -151,6 +151,57 @@ paneline ve haritadaki camgöbeği tahmini yörünge çizgisine bağladık.
 
 ---
 
+## Aşama 4 — Zaman Hızlandırma ve Analitik Yörünge Yayılımı (26 Aralık 2026)
+
+**Tek cümlelik özet:** İtkisiz uzun yayları evrensel değişkenli Kepler
+denklemiyle analitik olarak yaydık, zaman hızını `1.000.000×`'e çıkardık ve
+olayları kaçırmayan otomatik yavaşlama/telafi mekanizması kurduk.
+
+### Öğrendiğimiz/kullandığımız kavramlar
+
+| Kavram | Bu projedeki karşılığı | Neden önemli? |
+|---|---|---|
+| Evrensel Kepler denklemi | `KeplerPropagator.propagate` | `e=1` ve `a→∞` tekillikleri olmadan dört konik sınıfını da yayar |
+| Stumpff fonksiyonları | `stumpff_c2`, `stumpff_c3` | `z≈0`'da seri, dışında kapalı form; parabol/hiperbol geçişini pürüzsüzleştirir |
+| Lagrange `f, g` fonksiyonları | Yeni konum/hız kurulumu | Durum vektörünü elemanlara dönüştürmeden yaymayı sağlar |
+| Zaman tersinirliği | `Δt` ve `−Δt` testleri | Yöntemin simetrik ve tutarlı olduğunu bağımsız doğrular |
+| Bağımsız referans çözücüler | Testte klasik/hiperbolik Kepler ve Barker | Üretim koduyla aynı hatayı paylaşıp yanlış yeşil vermeyi önler |
+| Analitik kıyı yayılımı | `KeplerCoastPropagator` | ≤2 gövde ve gemilerde sabit adım harcamadan `1.000.000×` hız |
+| On-rails yaklaşımı | Gemi `μ=G·M_birincil` ile sürüklenir | Kıyı modunda çok gövde pertürbasyonu ihmal edilir; Aşama 7'de SOI ile genelleşir |
+| Atomik yayılım | `advance()` başarısızsa hiçbir şey değişmez | Kısmi güncellenmiş durumdan kaçınır |
+| İvme önbelleği tazeleme | `Simulation.refresh_accelerations()` | Analitik sıçramadan canlı Velocity Verlet'e dönüşte ilk adım doğru olsun |
+| Analitik olay zamanı | `CoastEventScheduler` | Apsis/yarıçap geçişleri Kepler denkleminden tam hesaplanır; warp'tan bağımsız |
+| Olay güdümlü zaman denetimi | `SimulationHost` | Olay öncesi yavaşlama, olaya tam ulaşma, artığı sonraki karede telafi |
+| Efektif vs istenen warp | `warp_multiplier` / `effective_warp_multiplier()` | Kullanıcı tercihi korunur, olay yakınında güvenli hız uygulanır |
+| Performans bütçesi | 20 gemi 1.000.000× ölçüm testi | Analitik yayılımın kare bütçesine sığdığını kanıtlar |
+| Arayüz genişlik bütçesi | Warp 32 px + ayrı mod satırı | `1.000.000×` yazısı dar rayı taşırmasın; sağ değerler görünür kalsın |
+| Zorluk hedefi | `docs/difficulty.md`, ROADMAP | Spaceflight Simulator seviyesinde erişilebilirlik; ileride Normal/Zor/Gerçekçi |
+
+### Kendini kontrol et
+
+1. Evrensel Kepler denkleminde `z = αχ²` nasıl tanımlanır ve `α=0` parabolde
+   denklem neden tekillik taşımaz?
+2. Hiperbolik yörüngede ileri `Δt` sonra geri `−Δt` yapıldığında neden aynı
+   duruma dönülür?
+3. Kıyı modunda Dünya–Ay uydusu neden Ay'ın pertürbasyonunu hissetmez? Bu
+   yaklaşım hangi aşamada ve nasıl düzeltilecek?
+4. Otomatik yavaşlama olmasaydı 1.000.000× hızda bir karede kaç saniye
+   ilerlenirdi ve 206.850 s'deki apoapsis neden atlanabilirdi?
+5. `pending_coast_time_s` neden aynı karede tüketilmiyor? Hemen tüketmek hangi
+   garantiye zarar verir?
+6. 20 gemiyi 1.000.000× hızda sabit adımla ilerletmek saniyede kaç adım
+   gerektirirdi? Bu yüzden neden Kepler yayılımı kullanıyoruz?
+7. Kullanıcı `1.000.000×` isterken HUD'un büyük göstergesi neden `1.000×`
+   gösterebilir? Bunu kullanıcıya açıklayan ikinci satır nedir?
+
+### Sonraki aşama için merak
+
+- Deterministik bir simülasyonu kaydedip aynı komutlarla yeniden oynatmak için
+  hangi durumların saklanması gerekir? Rastgelelik tohumları ve kayan noktalı
+  değerler kayıtta nasıl güvenle korunur?
+
+---
+
 ## Şablon (sonraki aşamalar için)
 
 ```markdown

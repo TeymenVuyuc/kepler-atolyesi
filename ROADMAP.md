@@ -6,8 +6,10 @@
 
 ## Nasıl Çalışıyoruz?
 
-1. **Sıra korunur.** Bir sonraki aşamaya yalnızca mevcut aşama tamamlanıp
-   kullanıcı açıkça onay verdikten sonra geçilir.
+1. **Sıra korunur, onay beklenmez.** Kullanıcı (26 Aralık 2026) aksini
+   söyleyene kadar, mevcut aşamanın kapanış kapısı tamamlandıktan sonra sonraki
+   aşamaya onay beklenmeden geçilir. Yalnızca kullanıcının tercihini gerektiren
+   kapsam/isim/görsel yön gibi kararlarda danışılır.
 2. **Her aşama bir dikey dilimdir.** Aşama; hedef, çalışan yazılım, testler,
    belge ve öğretici özetle kapanır. Sadece "kod yazıldı" demek yeterli değildir.
 3. **Test önce yazılır.** Yeni davranış için önce başarısız olan test yazılır,
@@ -31,13 +33,53 @@ Her aşama şu kapıdan geçmeden kapanmaz:
 - [ ] Konsol hatasız; belgelenmiş uyarılar dışında uyarı yok.
 - [ ] `README.md`, `docs/architecture.md`, `docs/phases/phase-NN.md` güncel.
 - [ ] Kullanıcıya "ne yapıldı + hangi kavramlar kullanıldı" özeti anlatıldı.
-- [ ] Kullanıcı sonraki aşama için açık onay verdi.
+- [x] Kullanıcıya öğretici özet verildi; sonraki aşamaya geçiş için ayrıca onay
+  gerekmez (kullanıcı tercihi gereken kararlar hariç).
 
 ### Durum Göstergeleri
 
 - `[x]` Tamamlandı ve doğrulandı
 - `[~]` Üzerinde çalışılıyor
 - `[ ]` Planlandı
+
+## Zorluk ve Erişilebilirlik Hedefi (Spaceflight Simulator Seviyesi)
+
+Oyunun hedef zorluğu **Spaceflight Simulator (SFS)** ile aynı sınıftır:
+"öğrenmesi kolay, ustalaşması zor." Temel hedef, oyuncunun ilk roketini dakikalar
+içinde fırlatabilmesi; yörünge, transfer ve iniş gibi ileri görevlerde ise
+zamanla ustalaşmasıdır. Zorluk, gerçekçi fiziği sulandırarak değil; görsel geri
+bildirim, açık varsayılanlar ve isteğe bağlı zorluk seviyeleriyle yönetilir.
+
+Araştırma notları (Aralık 2026):
+
+- SFS, Steam'de "Easy to pick up, hard to master" olarak konumlanır; ilk roket
+  dakikalar içinde fırlatılabilir, farklı gezegenlere iniş ustalık ister.
+- Haritadaki **yörünge çizgisi** ve hedefe kilitlenen transfer göstergesi
+  sayesinde oyuncu karmaşık hesaplar yapmadan "çizgiyi izleyerek" öğrenir.
+- Varsayılan Normal zorlukta gezegen sistemi 1:20 ölçeklidir; Zor 1:10,
+  Gerçekçi 1:1 ölçek kullanır. Yani erişilebilir varsayılan, gerçek ölçekten
+  daha küçük ve daha bağışlayıcı bir evrendir.
+- Oyun içi ipuçları sınırlıdır; oyuncular örnek roketler, 20 görev/başarım ve
+  deneme-yanılma ile öğrenir. Kontrollerin öğrenilmesi bir miktar zaman alır.
+
+Tasarım sonuçları (tüm aşamalarda geçerli):
+
+- **Varsayılan Normal zorluk erişilebilir olacak.** Yörünge çizgisi, tahmini
+  konik, olay sayacı, otomatik yavaşlama, fırlatma öncesi eksik parça uyarıları
+  ve örnek roketler oyuncuya hazır verilecek; matematik yapmak zorunlu olmayacak.
+- **Roket kurulumu ve uçuş kontrolü sezgisel olacak.** Basit bir kapsül + tank +
+  motor + ayrıştırıcı yığını ile yörüngeye çıkmak mümkün olmalı; karmaşık
+  parçalar ilk uçuşlar için zorunlu tutulmayacak.
+- **Zorluk isteğe bağlı derinleşecek.** Faz 40'ta SFS benzeri Normal / Zor /
+  Gerçekçi ön ayarları planlanır; iletişim ağı, yaşam desteği, arıza, ısı
+  kalkanı gibi sistemler Normal'de bağışlayıcı, üst zorluklarda sert olur.
+- **Gerçek ölçek kararı Faz 28/40'ta netleşecek.** Laboratuvarlar gerçek
+  fiziksel sabitlerle kalır; kariyer/oyun evreni için Normal'de SFS benzeri
+  kompakt ölçek seçeneği değerlendirilecek (bu, oyuncunun tercihine en çok
+  ihtiyaç duyulan karar olduğunda ayrıca danışılacaktır).
+- **Öğrenme eğrisi yumuşatılacak.** Faz 43 etkileşimli eğitimler ve sözlük,
+  Faz 22 uçuş HUD'u ve Faz 25 manevra arayüzü SFS'deki gibi görsel ve adım adım
+  olacak; oyuncuya ham formül ezberletilmeyecek.
 
 ## Mimari Özet
 
@@ -149,7 +191,7 @@ tahmini yörünge çizgisi tamamlandı. Durum → eleman → durum gidiş-dönü
 denklemi testleri geçti; radyal/dejenere girdiler NaN üretmeden açık hata kodu
 döndürüyor. Ayrıntı: `docs/phases/phase-03.md`.
 
-## Aşama 4 — [ ] Zaman Hızlandırma ve Analitik Yörünge Yayılımı
+## Aşama 4 — [x] Zaman Hızlandırma ve Analitik Yörünge Yayılımı
 
 **Hedef:** İtki olmayan uzun yörünge parçalarını Kepler denklemleriyle analitik
 olarak yaymak; zaman hızını `1×–1.000.000×` aralığına çıkarmak.
@@ -171,6 +213,16 @@ olarak yaymak; zaman hızını `1×–1.000.000×` aralığına çıkarmak.
 
 **Öğrenme odağı:** Kepler denklemi, analitik yayılım, olay güdümlü simülasyon,
 performans bütçesi.
+
+**Tamamlanma notu (26 Aralık 2026):** Evrensel değişkenli `KeplerPropagator`
+(dairesel/elips/parabol/hiperbol, ileri/geri zaman), `KeplerCoastPropagator`
+(≤2 gövde, atomik yayılım), `CoastEventScheduler` (apsis, yüzey teması ve veri
+odaklı yarıçap geçişi olayları), `SimulationHost` üzerinde 7 zaman hızı kademesi
+(`1×`–`1.000.000×`), yüksek hızda Kepler kıyısı modu, olay öncesi otomatik
+yavaşlama, olay anında durma ve artık zamanın sonraki karede telafi edilmesi,
+Kepler Kıyı Laboratuvarı ve HUD olay/mode satırları tamamlandı. 20 gemi
+`1.000.000×` hızda ortalama `~1,3 ms`, azami `~2–4 ms` kare süresiyle ilerledi.
+Ayrıntı: `docs/phases/phase-04.md`.
 
 ## Aşama 5 — [ ] Deterministik Çekirdek, Kayıt ve Yükleme
 
@@ -863,7 +915,10 @@ finansal araçlar sunmak.
 
 **Teslimatlar:**
 - İletişim ağı, yaşam desteği, arıza, yeniden giriş ısınması gibi sistemleri
-  açıp kapatan zorluk ön ayarları (Rahat / Gerçekçi / Zorlu).
+  açıp kapatan, Spaceflight Simulator'a benzer zorluk ön ayarları:
+  **Normal (varsayılan, erişilebilir)** / **Zor** / **Gerçekçi**.
+  Normal'de oyuncuya bol görsel yardım ve bağışlayıcı ekonomi; üst seviyelerde
+  gerçek ölçek, sıkı kaynaklar ve sert sistemler.
 - Program politikaları, kredi ve sigorta; açıklayıcı arayüz.
 
 **Test kriterleri:**
@@ -1082,14 +1137,14 @@ yayın kalitesi.
 
 | Bölüm | Aşamalar | Tamamlanan |
 |---|---|---|
-| I. Çekirdek Fizik ve Yörünge Mekaniği | 1–8 | 3 |
+| I. Çekirdek Fizik ve Yörünge Mekaniği | 1–8 | 4 |
 | II. Roket Mühendisliği ve Araç Sistemleri | 9–18 | 0 |
 | III. Yüzey Operasyonları ve Uçuş | 19–27 | 0 |
 | IV. Güneş Sistemi ve Gezegenler Arası | 28–35 | 0 |
 | V. Kariyer, Ekonomi ve İlerleme | 36–43 | 0 |
 | VI. Dünya Simülasyonu, Kayıt ve Ölçek | 44–47 | 0 |
 | VII. Sunum, Erişilebilirlik ve Yayın | 48–50 | 0 |
-| **Toplam** | **50** | **3** |
+| **Toplam** | **50** | **4** |
 
-> Sonraki aşama: **Aşama 4 — Zaman Hızlandırma ve Analitik Yörünge Yayılımı.**
-> Kullanıcı onayı olmadan başlanmaz.
+> Sonraki aşama: **Aşama 5 — Deterministik Çekirdek, Kayıt ve Yükleme.**
+> Kullanıcı yeni aşamalara onay beklemeden geçilmesini yetkilendirdi (26 Aralık 2026).

@@ -4,15 +4,36 @@ Gerçekçi fizik tabanlı, 2B uzay ve roket mühendisliği simülasyonu.
 Godot 4.8 ve GDScript ile geliştirilir; fizik çekirdeği motordan bağımsız,
 deterministik ve test edilebilir biçimde tasarlanır.
 
-**Durum:** Aşama 3 tamamlandı — Yörünge Elemanları ve Konik Kesit Tahmini.
-Sonraki aşamaya kullanıcı onayı olmadan geçilmez. Ayrıntılı plan:
-[`ROADMAP.md`](ROADMAP.md).
+**Durum:** Aşama 4 tamamlandı — Zaman Hızlandırma ve Analitik Yörünge Yayılımı.
+Kullanıcı yeni aşamalara onay beklemeden geçilmesini yetkilendirdi (26 Aralık
+2026). Ayrıntılı plan: [`ROADMAP.md`](ROADMAP.md). Zorluk hedefi:
+Spaceflight Simulator seviyesinde erişilebilirlik — [`docs/difficulty.md`](docs/difficulty.md).
 
-![Aşama 3 — Dünya merkezli görünüm: tahmini yörünge (camgöbeği) ve geçmiş iz (amber)](docs/screenshots/phase-03-orbit-earth.png)
+![Aşama 4 — Kepler kıyısı modu, 1.000.000× hızda eliptik yörünge](docs/screenshots/phase-04-coast-high-warp.png)
 
-![Aşama 3 — Kütle merkezi görünümü ve Yörünge paneli](docs/screenshots/phase-03-system.png)
+![Aşama 4 — Apoapsis öncesi otomatik yavaşlama](docs/screenshots/phase-04-auto-slow.png)
 
 ## Şu An Ne Var?
+
+### Aşama 4 — Zaman Hızlandırma ve Analitik Yörünge Yayılımı
+
+- **7 zaman hızı kademesi (`1`–`7`):** `1×, 10×, 100×, 1.000×, 10.000×,
+  100.000×, 1.000.000×`.
+- **Canlı N-cisim (≤10.000×):** Sabit adımlı Velocity Verlet, yüksek doğruluklu
+  yerel fizik; Dünya–Ay pertürbasyonu görülmeye devam eder.
+- **Kepler kıyısı (≥100.000×):** Evrensel değişkenli `KeplerPropagator` ile
+  sabit adım harcamadan analitik yayılım. 20 gemi `1.000.000×` hızda ortalama
+  ~1,3 ms, azami ~2–4 ms kare süresiyle ilerler.
+- **Olay zamanlayıcısı:** Otomatik periapsis/apoapsis, yüzey teması ve veri
+  odaklı yarıçap geçişi (atmosfer/SOI/çarpışma kancası) olayları Kepler
+  denkleminden tam zamanıyla hesaplanır.
+- **Otomatik yavaşlama:** Olaya 600 sim saniyesi kala efektif hız `1.000×`'e
+  iner; olay anına tam ulaşılır, olayı aşan süre sonraki karede telafi edilir;
+  300 s bekleme sonrası istenen yüksek hıza dönülür.
+- **Kepler Kıyı Laboratuvarı:** Dış merkezli yörünge (a = 120.000 km,
+  e = 0,6), atmosfer sınırı izleme olayı ve olay geri sayımı.
+- **HUD:** Efektif warp, mod satırı (`Canlı N-cisim`, `Kepler kıyısı`,
+  `Otomatik yavaşlama`) ve `Sonraki olay` satırı.
 
 ### Aşama 3 — Yörünge Elemanları ve Konik Kesit Tahmini
 
@@ -56,13 +77,12 @@ Sonraki aşamaya kullanıcı onayı olmadan geçilmez. Ayrıntılı plan:
 - JSON senaryolarından doğrulamalı yükleme; dairesel başlangıç yörüngeleri.
 - Yakınlaştırılabilir, kaydırılabilir 2B harita; özgün vektörel Dünya, Ay ve
   gemi çizimi; ölçek çubuğu ve Türkçe telemetri.
-- 123 GUT testi (2596 doğrulama): birim, fizik, N-cisim, çerçeve dönüşümü,
-  yörünge elemanları, konik kesit, senaryo doğrulama, zaman kontrolü ve sahne
-  entegrasyonu.
+- 164 GUT testi (2991 doğrulama): birim, fizik, N-cisim, çerçeve dönüşümü,
+  yörünge elemanları, konik kesit, Kepler yayılımı, olay zamanlama, otomatik
+  yavaşlama, performans bütçesi, senaryo doğrulama ve sahne entegrasyonu.
 
-**Kapsam dışı (sonraki aşamalar):** manevra düğümleri, analitik yüksek hızlı
-zaman yayılımı, roket/parça sistemi, atmosfer, kayıt sistemi, ses. Bunlar
-`ROADMAP.md` içinde sırayla tanımlıdır.
+**Kapsam dışı (sonraki aşamalar):** manevra düğümleri, kayıt/yükleme, roket/
+parça sistemi, atmosfer, ses. Bunlar `ROADMAP.md` içinde sırayla tanımlıdır.
 
 ## Kurulum
 
@@ -86,6 +106,9 @@ Bu makinede kurulan araçlar:
 # Ana laboratuvar: Dünya–Ay N-Cisim Laboratuvarı
 .\scripts\run.ps1
 
+# Aşama 4 laboratuvarı: Kepler Kıyı Laboratuvarı (olaylar ve otomatik yavaşlama)
+.\scripts\run.ps1 res://scenes/kepler_coast_lab.tscn
+
 # Aşama 1 laboratuvarı: sabit Dünya, tek gövde
 .\scripts\run.ps1 res://scenes/gravity_lab.tscn
 
@@ -105,6 +128,10 @@ powershell -ExecutionPolicy Bypass -File .\scripts\run.ps1
   için `5` tuşuyla `10.000×` hızına geçin.
 - `T` ile görünüm çerçevesini değiştirin. Dünya merkezli görünümde uydunun
   camgöbeği tahmini yörüngesini ve amber geçmiş izini birlikte görürsünüz.
+- Kepler Kıyı Laboratuvarı'nda `7` tuşuyla `1.000.000×` Kepler kıyısı moduna
+  geçin; apoapsis yaklaşırken HUD'un otomatik olarak `1.000×`'e düşüp olayı
+  kaçırmadan geçtiğini izleyin. `6` tuşu `100.000×`, `5` tuşu `10.000×` canlı
+  N-cisim modunu seçer.
 - N-cisim pertürbasyonları yüzünden uydu yörüngesi zamanla çok küçük bir dış
   merkezlik kazanır; HUD'da `Sınıf: Elips`, `Dış merkezlik: 0,000004` gibi
   değerler bunu dürüstçe gösterir.
@@ -114,7 +141,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\run.ps1
 | Girdi | Eylem |
 |---|---|
 | `Boşluk` | Duraklat / devam et |
-| `1`–`5` | Zaman hızı: `1×`, `10×`, `100×`, `1.000×`, `10.000×` |
+| `1`–`7` | Zaman hızı: `1×`, `10×`, `100×`, `1.000×`, `10.000×`, `100.000×`, `1.000.000×` |
 | `T` | Görünüm çerçevesini değiştir: Kütle merkezi → Dünya → Ay |
 | Fare tekerleği | Harita alanında imlecin altına yakınlaştır |
 | Sağ tık / orta tık sürükle | Haritayı kaydır |
@@ -133,19 +160,28 @@ Sağ telemetri paneli ve alt kontrol çubuğu fare olaylarını yakalar; bu alan
 # Aynı komut elle
 godot --headless --path . -s addons/gut/gut_cmdln.gd
 
-# Aşama 3 ekran görüntülerini yeniden üret (yaklaşık 10 sn)
+# Aşama 4 ekran görüntülerini yeniden üret (yaklaşık 6 sn)
 .\scripts\capture.ps1
 
+# Aşama 3 ekran görüntülerini yeniden üret (yaklaşık 10 sn)
+.\scripts\capture.ps1 -Scene res://scenes/nbody_lab.tscn `
+  -Output res://docs/screenshots/phase-03-system.png `
+  -SecondOutput res://docs/screenshots/phase-03-orbit-earth.png `
+  -SecondMode fast-forward -SecondCycles 1 -SecondCalls 90 -SecondSteps 250 `
+  -FinalWarpIndex 3 -Calls 60 -Steps 2000
+
 # Aşama 2 ekran görüntülerini yeniden üret (yaklaşık 47 sn)
-.\scripts\capture.ps1 `
+.\scripts\capture.ps1 -Scene res://scenes/nbody_lab.tscn `
   -Output res://docs/screenshots/phase-02-earth-moon.png `
   -SecondOutput res://docs/screenshots/phase-02-earth-frame.png `
-  -Calls 360 -Steps 2000 -SecondCalls 250 -SecondSteps 240
+  -SecondMode fast-forward -SecondCycles 1 -SecondCalls 250 -SecondSteps 240 `
+  -FinalWarpIndex 3 -Calls 360 -Steps 2000
 
 # Aşama 1 ekran görüntüsünü yeniden üret
 .\scripts\capture.ps1 -Scene res://scenes/gravity_lab.tscn `
   -Output res://docs/screenshots/phase-01-gravity-lab.png `
-  -Calls 1000 -Steps 30 -SecondOutput '' -SecondCycles 0
+  -Calls 1000 -Steps 30 -FinalWarpIndex 3 -SecondOutput '' `
+  -SecondMode fast-forward -SecondCycles 0
 ```
 
 `test.ps1`; GUT "hiç test çalışmadı" durumunda 0 dönmesini, atlanmış test
@@ -161,19 +197,23 @@ kepler-atolyesi/
 ├─ ROADMAP.md
 ├─ data/scenarios/
 │  ├─ gravity_lab.json        # Aşama 1: sabit Dünya, 12.000 km yörünge
-│  └─ earth_moon_lab.json     # Aşama 2+: dinamik Dünya–Ay + uydu
+│  ├─ earth_moon_lab.json     # Aşama 2+: dinamik Dünya–Ay + uydu
+│  └─ kepler_coast_lab.json   # Aşama 4: eliptik yörünge, olaylar, otomatik yavaşlama
 ├─ scenes/
 │  ├─ boot.tscn               # Ana giriş → nbody_lab.tscn
 │  ├─ gravity_lab.tscn        # Aşama 1 laboratuvarı
-│  └─ nbody_lab.tscn          # Dünya–Ay N-Cisim Laboratuvarı
+│  ├─ nbody_lab.tscn          # Dünya–Ay N-Cisim Laboratuvarı
+│  └─ kepler_coast_lab.tscn   # Kepler Kıyı Laboratuvarı
 ├─ src/
 │  ├─ core/
 │  │  ├─ math/                vec2d.gd, physical_constants.gd
 │  │  ├─ model/               celestial_body_state.gd, vessel_state.gd, frame_state.gd
 │  │  ├─ physics/             gravity_field.gd, velocity_verlet_integrator.gd
 │  │  ├─ frames/              reference_frames.gd
-│  │  ├─ orbital/             orbital_elements.gd, orbital_elements_result.gd, orbital_mechanics.gd
-│  │  └─ simulation/          simulation.gd, fixed_step_accumulator.gd
+│  │  ├─ orbital/             orbital_elements.gd, orbital_elements_result.gd, orbital_mechanics.gd,
+│  │  │                       kepler_propagator.gd, kepler_propagation_result.gd,
+│  │  │                       coast_event.gd, coast_event_scheduler.gd
+│  │  └─ simulation/          simulation.gd, fixed_step_accumulator.gd, kepler_coast_propagator.gd
 │  ├─ app/                    scenario_loader.gd, scenario_data.gd, simulation_host.gd, gravity_lab.gd, boot.gd
 │  ├─ view/                   orbit_camera.gd, world_canvas.gd
 │  └─ ui/                     gravity_lab_hud.gd, telemetry_format.gd, ui_tokens.gd
@@ -186,7 +226,8 @@ kepler-atolyesi/
 ├─ assets/fonts/              Instrument Sans, IBM Plex Mono + OFL lisansları
 └─ docs/
    ├─ architecture.md
-   ├─ phases/phase-01.md, phase-02.md, phase-03.md
+   ├─ difficulty.md           # Spaceflight Simulator seviyesi zorluk araştırması
+   ├─ phases/phase-01.md ... phase-04.md
    ├─ LEARNING_LOG.md
    ├─ THIRD_PARTY.md
    └─ screenshots/
@@ -234,9 +275,39 @@ Birincil gövdeye göre bağıl durum `(r, v)` ve `μ = G·M_birincil` için:
   dolayısıyla çizilen camgöbeği konik zamanla hafifçe değişebilir; bu beklenen
   fiziksel davranıştır.
 
+### Analitik Yayılım, Olaylar ve Zaman Hızı (Aşama 4)
+
+- **Evrensel değişkenli Kepler:** `√μ·Δt = σ₀χ²C(z) + (1−αr₀)χ³S(z) + r₀χ`,
+  `z = αχ²`, `α = 1/a`; Stumpff `C(z)`, `S(z)`; Newton çözücüsü; Lagrange
+  `f, g` fonksiyonları. Dairesel, elips, parabol, hiperbol ve radyal
+  yörüngelerde tekillik yok; `Δt` negatif alınabilir (zaman tersinirliği).
+- **İki mod:** `1×–10.000×` isteklerinde canlı N-cisim (sabit adımlı Velocity
+  Verlet); `100.000×–1.000.000×` isteklerinde ≤2 büyük gövdeli sistemlerde
+  Kepler kıyısı (analitik yayılım, sabit adım yok). Kıyı modunda iki dinamik
+  gövde `μ = G(m₁+m₂)` ile, gemiler birincil gövdeye göre `μ = G·M_birincil`
+  ile yayılır; çok gövdeli pertürbasyon kıyı modunda ihmal edilir (on-rails;
+  Aşama 7'de SOI/yama konikler).
+- **Olaylar:** Bağlı eliptik yörüngelerde `e ≥ 0,01` için periapsis/apoapsis;
+  periapsis yüzeyin altındaysa yüzey teması; veri odaklı `radius_crossing`
+  izleme olayları (atmosfer/SOI/çarpışma kancası).
+- **Otomatik yavaşlama:** Olaya `600 s` kalınca efektif warp `1.000×`'e iner;
+  olay anına tam ulaşılır; olayı aşan süre `pending_coast_time_s` olarak
+  saklanır ve sonraki karede tüketilir; olay sonrası `300 s` bekleme uygulanır.
+  İlk yüksek hızlı sıçrama yavaşlama sınırına kırpılır ve kalanı düşürülür.
+- **İz örnekleme:** Sabit adım sayısına değil simülasyon zamanına göre yapılır;
+  canlı ve analitik modda aynı davranır.
+- >2 büyük gövdeli sistemlerde yüksek warp istenirse canlı mod ve 5000 adım/kare
+  tavanı geçerlidir (gelecekte yama koniklerle genelleştirilecek).
+
 ### Doğrulanan Sayısal Sonuçlar
 
 | Senaryo | Ölçüm | Sonuç | Eşik |
+|---|---|---|---|
+| Kepler yayılımı, dairesel/elips 100 tur | Konum bağıl hatası | Çift duyarlık çözünürlüğünde ihmal edilebilir | `< 1×10⁻⁶ r` |
+| Kepler yayılımı, elips 0,37 periyot | Bağımsız klasik çözüme karşı konum/hız | Geçti | `< 1×10⁻⁹` bağıl |
+| Kepler yayılımı, hiperbol/parabol | Bağımsız çözüme karşı ve zaman tersinirliği | Geçti | `< 1×10⁻⁹` / `< 1×10⁻⁶ r` |
+| 20 gemi, 1.000.000× Kepler kıyısı | Kare süresi (120 kare) | Ortalama ~1,3 ms, azami ~2–4 ms | `< 16 ms` |
+| 100.000× ve 1.000.000× kıyı | Aynı olayın zamanı ve durumu | Geçti | `< 1×10⁻⁶` bağıl |
 |---|---|---|---|
 | Sentetik ikili, 100 tur (dt = 1,1 s) | Periyot bağıl hatası | `6,46×10⁻⁵` | `< 1×10⁻⁴` |
 | Sentetik ikili, 100 tur | Azami bağıl enerji sapması | `9,39×10⁻⁹` | `< 5×10⁻⁴` |
@@ -255,13 +326,17 @@ Birincil gövdeye göre bağıl durum `(r, v)` ve `μ = G·M_birincil` için:
   N-cisim, çerçeveler, yörünge modülü, teşhisler ve genişletme noktaları.
 - [`docs/phases/phase-01.md`](docs/phases/phase-01.md) — Aşama 1 raporu.
 - [`docs/phases/phase-02.md`](docs/phases/phase-02.md) — Aşama 2 raporu.
-- [`docs/phases/phase-03.md`](docs/phases/phase-03.md) — Aşama 3 raporu,
-  formüller, sorunlar ve öğrenilen kavramlar.
+- [`docs/phases/phase-03.md`](docs/phases/phase-03.md) — Aşama 3 raporu.
+- [`docs/phases/phase-04.md`](docs/phases/phase-04.md) — Aşama 4 raporu,
+  Kepler yayılımı, olay güdümlü zaman denetimi ve öğrenilen kavramlar.
+- [`docs/difficulty.md`](docs/difficulty.md) — Spaceflight Simulator seviyesi
+  zorluk araştırması ve erişilebilirlik ilkeleri.
 - [`docs/LEARNING_LOG.md`](docs/LEARNING_LOG.md) — aşama aşama öğrenme günlüğü.
 - [`docs/THIRD_PARTY.md`](docs/THIRD_PARTY.md) — üçüncü taraf bileşenler ve
   lisansları.
 
 ## Sonraki Adım
 
-Sıradaki aşama **Aşama 4 — Zaman Hızlandırma ve Analitik Yörünge Yayılımı**.
-Kullanıcı açıkça onaylayıp istemeden başlanmaz.
+Kullanıcı (26 Aralık 2026) yeni aşamalara onay beklemeden geçilmesini
+yetkilendirdi. Sıradaki aşama **Aşama 5 — Deterministik Çekirdek, Kayıt ve
+Yükleme**; yalnızca kullanıcı tercihi gerektiren kararlarda danışılır.

@@ -1,6 +1,6 @@
 # Mimari
 
-Bu belge Kepler Atölyesi'nin katmanlarını, veri akışını, Aşama 1–3'te alınan
+Bu belge Kepler Atölyesi'nin katmanlarını, veri akışını, Aşama 1–4'te alınan
 tasarım kararlarını ve sonraki aşamalarda nereden genişletileceğini anlatır.
 
 ## 1. Tasarım Hedefleri
@@ -59,15 +59,23 @@ GravityLab._input()                 (src/app/gravity_lab.gd)
    ▼
 SimulationHost._process(delta)      (src/app/simulation_host.gd)
    ├─ duraklatılmışsa: 0 adım
-   ├─ FixedStepAccumulator.advance(delta, warp) → tam sayı adım
-   ├─ for adım: Simulation.step()
-   │     └─ VelocityVerletIntegrator.step_system(bodies, vessels, dt, gravity)
-   └─ steps_executed sinyali
-          ├─ WorldCanvas.on_steps_executed() → gövde ve gemi izlerine örnek ekle
-          └─ GravityLab._refresh_telemetry()
-                ├─ HUD uydu telemetrisi (birincil gövdeye göre)
-                ├─ HUD Yörünge paneli: elements_from_state(rel_state, mu_primary)
-                └─ HUD sistem teşhisleri (tüm N-cisim sistemi)
+   ├─ efektif warp = istenen warp; olay penceresinde 1.000×'e kırpılır
+   ├─ Canlı mod (≤10.000×):
+   │     FixedStepAccumulator.advance(delta, efektif warp) → tam adım
+   │     for adım: Simulation.step() → VelocityVerletIntegrator.step_system(...)
+   │     _next_event geçildiyse event_triggered; steps_executed sinyali
+   └─ Kepler kıyısı (≥100.000×, ≤2 gövde):
+         yavaşlama sınırı / olay anına kırp → KeplerCoastPropagator.advance(...)
+         olayda event_triggered + artık süreyi pending'e yaz; coast_advanced sinyali
+   ▼
+GravityLab sinyal işleyicileri
+   ├─ WorldCanvas.on_steps_executed() / on_simulation_advanced()
+   │     → zaman tabanlı iz örnekleme
+   └─ GravityLab._refresh_telemetry()
+         ├─ HUD uydu telemetrisi (birincil gövdeye göre)
+         ├─ HUD Yörünge paneli: elements_from_state(rel_state, mu_primary)
+         ├─ HUD sistem teşhisleri (tüm N-cisim sistemi)
+         └─ _update_time_hud(): efektif warp, mod satırı, sonraki olay
    ▼
 WorldCanvas._process() → queue_redraw()
    └─ _draw(): seçili görünüm çerçevesine göre göreli konumları OrbitCamera
@@ -96,11 +104,14 @@ WorldCanvas._process() → queue_redraw()
 | `OrbitalElementsResult` | Açık sonuç / hata kodu | `status` (`OK`/`RADIAL`/`INVALID`), `elements`, `error_code` (`radial_orbit`, `invalid_radius`, `invalid_mu`, `non_finite_state`), `is_ok()` |
 | `OrbitalMechanics` | Saf yörünge matematiği | `elements_from_state`, `state_from_elements`, `vis_viva_speed`, `sample_conic`, `point_at_true_anomaly` |
 | `ScenarioLoader` / `ScenarioData` | JSON doğrulama ve taze simülasyon | `load_file`, `parse_text`, `build_simulation()`, `frame_options()`, `visual_style_for_body()`, `default_frame` |
-| `SimulationHost` | Godot yaşam döngüsü, sinyaller | `setup_scenario`, `advance_real_time`, `set_paused`, `set_warp_index`, `reset_scenario` |
+| `KeplerPropagator` / `KeplerPropagationResult` | Evrensel değişkenli analitik iki-cisim yayılımı | `propagate(r, v, mu, dt)`, `stumpff_c2`, `stumpff_c3`; hata kodları `non_finite_input`, `invalid_mu`, `invalid_radius`, `kepler_not_converged` |
+| `KeplerCoastPropagator` | ≤2 gövdeli sistemlerde atomik analitik kıyı yayılımı | `supports(simulation)`, `advance(simulation, delta_time_s) -> bool` |
+| `CoastEvent` / `CoastEventScheduler` | Apsis, yüzey teması ve yarıçap geçişi olayları | `CoastEvent.create(...)`, `next_event(simulation, watch_events) -> CoastEvent` |
+| `SimulationHost` | Godot yaşam döngüsü, mod/olay/zaman denetimi | `setup_scenario`, `advance_real_time`, `set_paused`, `set_warp_index`, `reset_scenario`, `is_analytic_coasting`, `effective_warp_multiplier`, `is_auto_slowing`, `next_event`, `last_event`, `pending_coast_time_s` |
 | `OrbitCamera` | Çift duyarlıklı merkez + projeksiyon | `configure`, `world_to_screen`, `screen_to_world`, `pan_by_pixels`, `zoom_at`, `fit_view` |
-| `WorldCanvas` | Çerçeve duyarlı harita, izler, konik | `bind_scenario`, `cycle_frame`, `set_frame`, `current_frame`, `frame_label`, `on_steps_executed`, `predicted_orbit_points` |
-| `GravityLabHud` | Telemetri, Yörünge, teşhis, efsane, ipuçları | `set_scenario`, `update_telemetry`, `update_orbit_summary`, `update_system_diagnostics`, `set_frame_label`, `set_warp`, `set_paused` |
-| `GravityLab` | Sahne koordinatörü | `_ready`, `_input`, `cycle_view_frame`, sinyal işleyicileri |
+| `WorldCanvas` | Çerçeve duyarlı harita, izler, konik | `bind_scenario`, `cycle_frame`, `set_frame`, `current_frame`, `frame_label`, `on_steps_executed`, `on_simulation_advanced`, `predicted_orbit_points` |
+| `GravityLabHud` | Telemetri, Yörünge, teşhis, mod/olay, efsane, ipuçları | `set_scenario`, `update_telemetry`, `update_orbit_summary`, `update_system_diagnostics`, `set_frame_label`, `set_time_mode`, `set_coast_mode`, `set_event_info`, `set_warp`, `set_paused` |
+| `GravityLab` | Sahne koordinatörü | `_ready`, `_input`, `cycle_view_frame`, `_update_time_hud`, sinyal işleyicileri |
 
 ### 4.1 Neden `RigidBody2D` Değil?
 
@@ -381,7 +392,98 @@ elemanlar zamanla hafifçe değişir; dairesel başlangıç yörüngesi kısa s�
 çok küçük dış merkezli bir elips olarak görünebilir. Bu bir hata değil,
 osculating elemanların doğasıdır.
 
-### 4.10 Kamera ve Çoklu Cisim Çizimi
+### 4.10 Analitik Kıyı, Olaylar ve Zaman Denetimi (Aşama 4)
+
+**Evrensel değişkenli Kepler yayılımı (`KeplerPropagator`):** Bağıl durum
+`(r₀, v₀)`, `μ` ve `Δt` için `α = 2/r₀ − v₀²/μ = 1/a`, `σ₀ = r₀·v₀/√μ` alınır
+ve `z = αχ²` olmak üzere evrensel Kepler denklemi çözülür:
+
+```text
+F(χ) = σ₀χ²C(z) + (1 − αr₀)χ³S(z) + r₀χ − √μ·Δt = 0
+dF/dχ = r(χ) = χ²C(z) + σ₀χ(1 − zS(z)) + r₀(1 − zC(z))
+```
+
+`C(z)` ve `S(z)` Stumpff fonksiyonlarıdır; `|z| < 1e-4` için Taylor serisi,
+`z > 0` için `(1−cos√z)/z` ve `(√z−sin√z)/(√z)³`, `z < 0` için hiperbolik
+karşılıkları kullanılır. Newton iterasyonu `|Δχ| ≤ 1e-13·max(1,|χ|)` ve
+artık denetimiyle durur (en fazla 80 iterasyon). Yeni durum:
+
+```text
+f = 1 − (χ²/r₀)C(z),   g = Δt − (χ³/√μ)S(z)
+r = f·r₀ + g·v₀,       v = ḟ·r₀ + ġ·v₀
+```
+
+Eliptik, parabolik ve hiperbolik durumlar aynı formülle çözülür; `e=1` veya
+`a→∞` tekilliği yoktur. `Δt < 0` zamanı geri sarar. Başarısızlıkta
+`KeplerPropagationResult` açık hata kodu döndürür.
+
+**Analitik kıyı yayılımı (`KeplerCoastPropagator`):** En fazla iki büyük gövde
+desteklenir:
+
+- Tek gövde: sabit gövde durur; serbest dinamik gövde düzgün hareket eder.
+- İki dinamik gövde: bağıl yörünge `μ = G(m₁+m₂)` ile yayılır; kütle merkezi
+  `r_cm + v_cm·Δt` ile taşınır; gövde konum/hızları kütle oranlarıyla dağıtılır.
+- Sabit + dinamik gövde: dinamik gövde sabit gövdeye göre `μ = G·m_sabit` ile
+  yayılır.
+- Gemiler: birincil gövdeye göre bağıl durum `μ = G·M_birincil` ile yayılır,
+  sonra birincil gövdenin yeni durumuna eklenir. İki gövde dinamikken üçüncü
+  gövde pertürbasyonu kıyı modunda ihmal edilir (on-rails yaklaşımı).
+- `advance()` atomiktir; herhangi bir yayılım başarısız olursa hiçbir durum
+  değişmez. Başarıda `Simulation.time_s` artar, `step_count` değişmez ve
+  `Simulation.refresh_accelerations()` ile canlı moda dönüş için ivme
+  önbellekleri tazelenir.
+
+**Olaylar (`CoastEventScheduler`):** En erken kesin gelecek olayı döndürür:
+
+- Otomatik periapsis/apoapsis: bağlı eliptik yörüngede `e ≥ 0.01` ise ortalama
+  anomali `M = E − e·sinE` ve `n = 2π/T` ile sonraki geçiş zamanları.
+- Yüzey teması: `r_p < R_gövde < r_a` ise giriş yönünde `r = R_gövde` geçişi.
+- `RADIUS_CROSSING` izleme tanımları: `r(ν) = R` → `cosν = (p/R−1)/e`;
+  giriş `ν = 2π − acos(...)`, çıkış `ν = acos(...)`; ortalama anomali farkından
+  geçiş zamanı. Gelecekte atmosfer girişi, SOI sınırı, çarpışma ve manevra
+  olayları bu kuyruğa eklenecek.
+- Aynı olayın sıfır zamanlı tekrarını önlemek için `1e-9 × T` ölü bant; eş
+  zamanlı olaylarda `event_id` sözlük sırasıyla deterministik seçim.
+
+**Zaman hızı kademeleri ve mod seçimi:**
+
+```text
+WARP_LEVELS = [1, 10, 100, 1000, 10000, 100000, 1000000]
+indeks 0..4  (≤ 10.000×)  → Canlı N-cisim: sabit adımlı Velocity Verlet
+indeks 5..6  (≥ 100.000×) → Kepler kıyısı (≤2 gövde ise); aksi hâlde canlı mod
+```
+
+Bu hibrit kararın nedeni: Aşama 2'nin N-cisim pertürbasyonunu ve ≤10.000×
+canlı deneyimini korumak; `100.000×` ve üzerinde ise sabit adımla saniyede
+yüz binlerce/milyonlarca adım gerekmesini önlemek. İtki/aktif kuvvet geldiğinde
+canlı sabit adım yolu aktif yaylarda kullanılacak; kıyı modu itkisiz uzun
+yaylar içindir.
+
+**Otomatik yavaşlama, olay anı ve artık telafisi:**
+
+```text
+AUTO_SLOW_WARP = 1000×,  LEAD = 600 sim s,  HOLD = 300 sim s
+```
+
+- Etkin efektif warp: `auto_slow ise min(istenen, 1000×)`, değilse istenen.
+  `auto_slow` = (sonraki olay `≤ 600 s` sonra) veya (olay sonrası 300 s bekleme
+  içinde) ve istenen warp `> 1000×`.
+- Kıyı modunda henüz yavaşlama aktif değilken yüksek hızlı sıçrama yavaşlama
+  başlangıcını (`t_olay − 600 s`) aşacaksa sıçrama o sınıra kırpılır; kalan
+  süre düşürülür (warp rejimi değişti).
+- Yavaşlama aktifken veya bekleme sırasında istek olayı aşacaksa yayılım tam
+  olay zamanında durdurulur, olay tetiklenir ve aşan süre
+  `pending_coast_time_s` olarak saklanır. Sonraki çağrıda bu süre normal
+  isteğe eklenir (olayı aşan adımın sonraki karede telafisi). Örnek: olaya 600
+  s kala 1.000×'te 1.000 s'lik bir çağrı → tam olayda durur, 400 s artık
+  saklanır; `Δt=0` olan sonraki çağrı 400 s'yi tüketir.
+- Canlı modda olay, kare adımları bittikten sonra önceden hesaplanan
+  `_next_event.time_s` ile karşılaştırılarak tetiklenir; otomatik yavaşlama
+  efektif warp'ı 1.000×'e indirir.
+- Olay sonrası bekleme 300 s'dir; sonra bir sonraki olay uzaksa istenen yüksek
+  warp'a dönülür.
+
+### 4.11 Kamera ve Çoklu Cisim Çizimi
 
 `OrbitCamera` projeksiyonu:
 
@@ -432,7 +534,7 @@ ve tüm gövde/gemi konumlarını bu orijine göre çizer. Çerçeveye göre sı
 - **Etiketler:** Görünüm alanı dışındaki cisimler çizilmez; gemi simgesi
   birincil gövdesine 24 px'den yakınsa yalnızca küçük bir nokta olarak çizilir.
 
-### 4.11 Arayüz
+### 4.12 Arayüz
 
 `GravityLabHud` düğüm ağacını kodla kurar ve iki laboratuvar sahnesi tarafından
 paylaşılır. Tasarım dili `UiTokens` içinde merkezîleştirilmiştir:
@@ -446,15 +548,18 @@ paylaşılır. Tasarım dili `UiTokens` içinde merkezîleştirilmiştir:
 Bölümler:
 
 - **Başlık:** senaryodan gelen başlık ve özet.
-- **Sağ üst bilgi:** entegratör/adım açıklaması ve geçerli görünüm çerçevesi
-  (`Görünüm: Kütle merkezi / T ile değiştir`).
-- **Telemetri rayı:** görev süresi, irtifa, yörünge yarıçapı, hız, yerçekimi
-  ivmesi, özgül enerji; ardından kompakt **Yörünge** paneli (Sınıf, Apoapsis,
-  Periapsis, Periyot, Dış merkezlik, Yarı-büyük eksen); ardından kompakt
-  **Sistem** teşhis bloğu; iki sütunlu dinamik efsane (senaryodaki gövde ve
-  gemiler + yörünge izi); senaryoya özgü alt not.
+- **Sağ üst bilgi:** moda göre entegratör açıklaması (`... / Velocity Verlet`
+  veya `Kepler kıyısı / Evrensel değişken yayılım`), geçerli görünüm çerçevesi
+  (`Görünüm: Kütle merkezi / T ile değiştir`) ve varsa üçüncü satırda
+  `Sonraki olay: {etiket} · {geri sayım}` (otomatik yavaşlamada amber).
+- **Telemetri rayı:** warp satırı (32 px değer + `zaman hızı`), hemen altında
+  tam genişlikte mod satırı (`Canlı N-cisim · sabit adım`, `Kepler kıyısı ·
+  analitik yayılım`, `Otomatik yavaşlama`); görev süresi, irtifa, yörünge
+  yarıçapı, hız, yerçekimi ivmesi, özgül enerji; kompakt **Yörünge** paneli;
+  kompakt **Sistem** teşhis bloğu; iki sütunlu dinamik efsane; senaryoya özgü
+  alt not.
 - **Duraklatma bildirimi:** sağ üstte, yalnızca duraklatıldığında.
-- **Alt kontrol çubuğu:** Boşluk, 1–5, Tekerlek, Sağ tık, T, F / R.
+- **Alt kontrol çubuğu:** Boşluk, 1–7, Tekerlek, Sağ tık, T, F / R.
 
 `update_orbit_summary(result)`, `OrbitalElementsResult`'ı Türkçe sınıf adına
 (`Dairesel`, `Elips`, `Parabol`, `Hiperbol`, `Radyal`, `Geçersiz`) ve
@@ -464,15 +569,17 @@ temizlenir ve `—` gösterilir. Dış merkezlik 6 ondalıkla yazılır; böylec
 N-cisim pertürbasyonuyla oluşan `0,000004` gibi küçük değerler görünür kalır.
 
 Efsane `set_scenario()` çağrıldığında senaryodan yeniden üretilir ve
-`GridContainer` (2 sütun) içinde tutulur. Aşama 3'te Yörünge paneli eklenirken
-ray bütçesi için telemetri değerleri 21 px'e, satır dikey boşlukları 5 px'e
-indirildi; warp göstergesi 40 px yapıldı ve efsane tek sütundan iki sütuna
-alındı. Rayın asgari yüksekliği 705 px'tir ve 720 px'lik pencereye 15 px
-boşlukla sığar; bu, `test_hud_rail_fits_720p...` entegrasyon testiyle korunur.
-Otomatik satır kaydırma kullanılan etiketlerden kaçınılır (Aşama 1'de bu,
-minimum yüksekliği şişirmişti).
+`GridContainer` (2 sütun) içinde tutulur. Aşama 3'te telemetri değerleri 21 px'e,
+satır dikey boşlukları 5 px'e indirildi. Aşama 4'te `1.000.000×` yazısı 34 px
+warp değeri + yan açıklamayla 269 px içeriğe sığmayınca ray 328 px'e taştı ve
+sağa yaslı değerler ekran dışında kaldı. Çözüm: warp değeri 32 px, yanında
+yalnızca `zaman hızı`; mod/otomatik yavaşlama bilgisi ayrı tam genişlik satırına
+taşındı. Ray asgari boyutu artık `316 × 704 px`'tir (320 × 720'ye sığar);
+yükseklik `test_hud_rail_fits_720p...` testiyle, genişlik ise ekran görüntüsüyle
+doğrulanır. Otomatik satır kaydırma kullanılan etiketlerden kaçınılır (Aşama
+1'de bu, minimum yüksekliği şişirmişti).
 
-### 4.12 Hata Yönetimi
+### 4.13 Hata Yönetimi
 
 - Senaryo hataları `ScenarioLoadResult.error` içinde birleştirilir; `GravityLab`
   başlangıçta hata varsa `push_error` ile konsola yazar ve tam ekran hata paneli
@@ -483,7 +590,7 @@ minimum yüksekliği şişirmişti).
 
 ## 5. Test Stratejisi
 
-- **Çerçeve:** GUT 9.7.1, headless çalışır. 18 test dosyası, 123 test, 2596
+- **Çerçeve:** GUT 9.7.1, headless çalışır. 23 test dosyası, 164 test, 2991
   doğrulama.
 - **Birim testleri:**
   - Aşama 1: `test_vec2d`, `test_fixed_step_accumulator`, `test_gravity_field`,
@@ -498,7 +605,19 @@ minimum yüksekliği şişirmişti).
     hiperbol ve parabol için elemanlar, Kepler bağıntıları, durum gidiş-dönüşü,
     vis-viva, radyal/dejenere hata kodları ve dört konik sınıfında odak-
     doğrultman denklemi.
+  - Aşama 4: `test_kepler_propagator` (100 tur, bağımsız klasik/hiperbolik/
+    Barker çözümleri, zaman tersinirliği, Stumpff sürekliliği, hata kodları),
+    `test_kepler_coast_propagator` (sabit/çift gövde, on-rails gemiler, atomik
+    başarısızlık, desteklenmeyen 3 gövde), `test_coast_event_scheduler` (apsis,
+    yarıçap geçişi, yüzey teması, deterministik sıralama, yanlış olay üretmeme).
 - **Entegrasyon testleri:**
+  - `test_analytic_coast_host` — warp mod seçimi, adımsız Kepler ilerlemesi,
+    olay öncesi otomatik yavaşlama, tam olay zamanı ve artık telafisi,
+    100.000× ↔ 1.000.000× olay tutarlılığı, canlı modda otomatik yavaşlama,
+    20 gemi 1.000.000× performans bütçesi (`< 16 ms`).
+  - `test_kepler_coast_lab_scene` — Aşama 4 sahnesi; HUD/olay satırı/tam elips,
+    6/7/5 tuşlarıyla mod geçişi, yüksek hız → otomatik yavaşlama → sonraki olay
+    → kıyı moduna dönüş.
   - `test_circular_orbit` — Aşama 1, 10 tur enerji/konum kararlılığı.
   - `test_binary_orbit` — sentetik ikili, 100 tur; periyot, enerji, yarıçap,
     momentum ve kütle merkezi.
@@ -544,19 +663,29 @@ minimum yüksekliği şişirmişti).
 | Osculating konik birincil gövdeye göre | Tüm N-cisim tahmini | Hızlı, öğretici ve mevcut iki-cisim matematiğiyle tutarlı; pertürbasyonu dürüstçe yansıtır |
 | Tahmin camgöbeği, geçmiş iz amber | Tek renk / tek çizgi | Geçmiş ile tahmin görsel olarak ayrılır; iz tahminin üzerine biner |
 | Yörünge paneli için ray sıkıştırma | Rayı büyütmek / paneli haritaya koymak | 1280×720 bütçesi korunur; okunabilirlik 21 px değer + 11 px kompakt satırlarla dengelenir |
+| Evrensel değişkenli Kepler yayılımı | Klasik eleman bazlı yayılım | `e=1`, `a→∞` ve radyal durumlarda tekillik yok; ileri/geri zaman aynı çözücü |
+| Hibrit mod: ≤10.000× canlı, ≥100.000× kıyı | Her hızda sabit adım; her hızda kıyı | Düşük hızda N-cisim pertürbasyonu korunur; yüksek hızda sabit adım maliyeti aşılır |
+| Kıyı modunda gemi on-rails | Tam N-cisim yüksek hız | Analitik yayılımın doğal sınırı; Aşama 7'de yama konik/SOI ile genişletilecek |
+| Olaylara tam kilitlenme + artık telafisi | Olayı aşan adımı yok saymak; büyük artığı taşımak | Olay atlanmaz; 1.000.000× sıçramasının yavaş modda saniyelerce geri ödenmesi önlenir |
+| Efektif warp ve mod satırı ayrımı | İstenen warp'ı göstermeye devam etmek | Kullanıcı gerçekte hangi hızda ilerlediğini ve nedenini görür |
 | Otomatik yükleme (autoload) yok | Global servisler | Gizli bağımlılık yok; bileşenler açıkça enjekte edilir |
 
 ## 7. Genişletme Noktaları
 
-- **Analitik yayılım (Aşama 4):** `Simulation` içinde "serbest uçuş" ve "itki"
-  ayrımı; `SimulationHost` olaylara duyarlı zaman programlayıcısı kazanır.
-  Dünya–Ay gibi uzun periyotlu sistemlerde yüksek zaman hızı burada açılır.
-  `OrbitalMechanics.elements_from_state` ve `state_from_elements` Kepler
-  yayılımının başlangıç ve bitiş durumlarını kurmak için doğrudan kullanılabilir;
-  `sample_conic` de yeni konik türlerini çizmeye hazırdır.
+- **Kayıt/yükleme ve yeniden oynatma (Aşama 5):** `Simulation`, `SimulationHost`
+  durumu (zaman, mod, olaylar, bekleyen süre, warp) ve senaryo kimliği sürümlü
+  anlık görüntüye yazılacak; komut günlüğü ve tohumlanmış RNG ile deterministik
+  yeniden oynatma kurulacak.
+- **Yama konikler / SOI (Aşama 7):** `KeplerCoastPropagator`'un 2 gövde sınırı
+  ve gemilerin on-rails yaklaşımı, baskın gövde seçimi ve SOI geçişlerinde
+  otomatik yörünge parçası değiştirme ile genelleştirilecek. Olay kuyruğu
+  `RADIUS_CROSSING` kancasını zaten sağlıyor.
+- **İtki ve aktif kuvvetler (Aşama 14–16):** İtki varken canlı sabit adım yolu
+  kullanılacak; kıyı modu itkisiz uzun yaylarda devrede kalacak.
 - **Manevra düğümleri (Aşama 8):** Δv sonrası yeni hız vektörü
   `elements_from_state`'e verilerek yeni yörünge anında hesaplanabilir; Hohmann
-  testleri `vis_viva_speed` ve eleman bağıntılarıyla doğrulanabilir.
+  testleri `vis_viva_speed` ve eleman bağıntılarıyla doğrulanabilir. Planlanan
+  yanma olayları `CoastEventScheduler` kuyruğuna eklenecek.
 - **Parçalar ve araç derleme (Aşama 9–13):** `data/parts/*.json` →
   `PartCatalog`; `VehicleBlueprint.build()` → kütle, atalet, kaynaklar ve
   itki yetenekleri taşıyan `VehicleState`. Gemilerin kütlesi geldiğinde
@@ -571,22 +700,30 @@ minimum yüksekliği şişirmişti).
 - **Sunum:** Yeni görseller `WorldCanvas`'a yeni gövde stilleri/çizim katmanları
   olarak eklenir; çekirdek durumu asla değiştirmez.
 
-## 8. Aşama 3'ün Bilinen Sınırları
+## 8. Aşama 4'ün Bilinen Sınırları
 
 - Gemiler kütlesiz test parçacıklarıdır; gök cisimlerini çekmez, itki üretmez.
 - Çerçeveler yalnızca dönmeyen inertial çerçevelerdir; yüzey/dönme yok.
-- Analitik yayılım yoktur; Dünya–Ay gibi uzun periyotlu hareketler `dt = 1 s`
-  ve en fazla `10.000×` hızla sınırlıdır (tam Ay turu `10.000×`'te yaklaşık
-  236 gerçek saniye sürer). Aşama 4 bunu çözecek.
+- Kepler kıyısı yalnızca en fazla iki büyük gövdeli sistemlerde çalışır (>2
+  gövdeli sistemlerde yüksek warp canlı modun 5000 adım/kare tavanına düşer).
+  Kıyı modunda gemi yörüngeleri birincil gövdeye göre on-rails yayılır; diğer
+  gövdelerin pertürbasyonu ihmal edilir. Canlı mod (≤10.000×) N-cisim
+  pertürbasyonunu korumaya devam eder.
+- Otomatik apsis/yüzey olayları ve yarıçap geçişi izleme olayları şimdilik
+  yalnızca bağlı eliptik yörüngeler için hesaplanır; hiperbolik/parabolik
+  yörüngelerde otomatik apsis olayı yoktur.
+- Canlı modda bir karede birden fazla olayın üstünden geçilirse yalnızca en
+  erken olay tetiklenir; otomatik yavaşlama normal kare hızlarında bunu önler.
+- Yüzey teması olayı yalnızca otomatik yavaşlama/tetikleme kancasıdır; çarpışma
+  fiziği ve iniş Aşama 21'de gelecektir.
 - Yörünge elemanları yalnızca iki cisimli (osculating) yaklaşımdır; çoklu gövde
-  pertürbasyonları, güneş basıncı vb. elemanlara dahil edilmez. Çizilen konik
-  bu yüzden gerçek N-cisim yoluyla zamanla hafifçe ayrışabilir.
+  pertürbasyonları, güneş basıncı vb. elemanlara dahil edilmez.
 - Radyal yörüngelerde konik eleman tanımlı değildir; HUD `Radyal` ve `—`
   gösterir, harita tahmini konik çizmez.
 - Sistem görünümünde ekranda 18 px'den küçük kalan tahmini konikler ve gemi
   izleri çizilmez; yakınlaşınca görünür.
 - Manevra düğümleri, Δv planlama, yörünge yayılımıyla karşılaşma tahmini henüz
-  yoktur (Aşama 4 ve 8).
+  yoktur (Aşama 8).
 - Görünüm çerçevesi değiştirilince yörünge izleri sıfırlanır; geçmiş farklı
   çerçevelere otomatik dönüştürülmez.
 - Sistem görünümünde küçük cisimler için görsel taban yarıçapı kullanılır;
