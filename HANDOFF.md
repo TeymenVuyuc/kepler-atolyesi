@@ -613,10 +613,14 @@ alt sınıfı dışında mock yoktur).
   - README'deki eski yerel araç yolları genelleştirildi; tarihsel Aşama 1
     raporunda ve git geçmişinde eski Windows kullanıcı adı geçebilir. Yeni
     dosyalarda kişisel mutlak yol/parola kullanma.
-- **Yayın sonrası:** Depo URL'si: **bkz. son commit / GitHub** — yayın
-  tamamlandığında bu satır ve README güncellenecek. (Bu devir belgesi
-  hazırlandığı sırada kimlik doğrulama bekleniyordu; güncel durumu
-  `git remote -v` ve `git log -1` ile doğrula.)
+- **Yayın sonucu:** Depo **public** olarak oluşturuldu:
+  <https://github.com/TeymenVuyuc/kepler-atolyesi> (hesap: `TeymenVuyuc`).
+  Kullanıcı, OpenCode uygulama içi tarayıcısında GitHub'a Google hesabıyla
+  giriş yaptı; depo bu oturumla GitHub web arayüzünden (`github.com/new`,
+  Public, README/.gitignore/lisans eklenmeden) oluşturuldu ve yerel `origin`
+  bu adrese ayarlandı. İlk `push` ve sonrasındaki güncellemeler bu depoya
+  gider. Güncel durumu `git remote -v`, `git log -1` ve
+  `git ls-remote origin` ile doğrula.
 
 **Yayın için kullanılabilecek komutlar (kimlik doğrulandıktan sonra):**
 

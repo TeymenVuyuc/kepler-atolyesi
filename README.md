@@ -1,5 +1,7 @@
 # Kepler Atölyesi
 
+**GitHub (public):** <https://github.com/TeymenVuyuc/kepler-atolyesi>
+
 Gerçekçi fizik tabanlı, 2B uzay ve roket mühendisliği simülasyonu.
 Godot 4.8 ve GDScript ile geliştirilir; fizik çekirdeği motordan bağımsız,
 deterministik ve test edilebilir biçimde tasarlanır.
