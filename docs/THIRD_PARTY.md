@@ -20,3 +20,7 @@ geliştirilir. Aşağıdaki üçüncü taraf bileşenler kullanılır:
 - Gelecek aşamalarda eklenecek her yeni varlık ve kütüphane bu dosyaya kaynağı
   ve lisansıyla birlikte işlenir. Lisansı belirsiz veya telif hakkı ihlal eden
   içerik kullanılmaz.
+- **Proje kodunun lisansı:** Bu depoda proje kodunun tamamı için ayrı bir
+  lisans dosyası (ör. `LICENSE`) henüz yoktur; proje lisansı kullanıcı tercihiyle
+  belirlenecektir. Yukarıdaki üçüncü taraf bileşenlerin lisansları bu durumdan
+  bağımsız olarak geçerlidir.

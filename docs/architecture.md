@@ -1,7 +1,10 @@
 # Mimari
 
-Bu belge Kepler Atölyesi'nin katmanlarını, veri akışını, Aşama 1–4'te alınan
-tasarım kararlarını ve sonraki aşamalarda nereden genişletileceğini anlatır.
+Bu belge Kepler Atölyesi'nin katmanlarını, veri akışını, Aşama 1–4'te ve
+Aşama 5'in kayıt/determinizm çekirdeğinde alınan tasarım kararlarını ve sonraki
+aşamalarda nereden genişletileceğini anlatır. Aşama 5'in kalan işleri ve devir
+notları için [`HANDOFF.md`](../HANDOFF.md) ve
+[`docs/phases/phase-05.md`](phases/phase-05.md) belgelerine bakın.
 
 ## 1. Tasarım Hedefleri
 
@@ -107,6 +110,11 @@ WorldCanvas._process() → queue_redraw()
 | `KeplerPropagator` / `KeplerPropagationResult` | Evrensel değişkenli analitik iki-cisim yayılımı | `propagate(r, v, mu, dt)`, `stumpff_c2`, `stumpff_c3`; hata kodları `non_finite_input`, `invalid_mu`, `invalid_radius`, `kepler_not_converged` |
 | `KeplerCoastPropagator` | ≤2 gövdeli sistemlerde atomik analitik kıyı yayılımı | `supports(simulation)`, `advance(simulation, delta_time_s) -> bool` |
 | `CoastEvent` / `CoastEventScheduler` | Apsis, yüzey teması ve yarıçap geçişi olayları | `CoastEvent.create(...)`, `next_event(simulation, watch_events) -> CoastEvent` |
+| `BitCodec` | 64-bit float/tamsayı için kayıpsız hex kodlama, SHA-256 | `encode_float`, `decode_float`, `is_valid_float_text`, `encode_int64`, `decode_int64`, `sha256_hex` |
+| `SimulationSnapshot` | Sürümlü, bit düzeyinde çekirdek anlık görüntüsü | `capture(simulation, scenario_id)`, `restore()`, `to_payload()`, `from_payload(payload) -> SnapshotLoadResult`, `equals(other)` |
+| `SimulationStore` / `SnapshotLoadResult` | Sağlama toplamlı kayıt zarfı ve dosya G/Ç | `encode`, `decode`, `save_file`, `load_file`; sonuç: `snapshot`, `simulation`, `error_code`, `error`, `is_ok()` |
+| `RngStreams` | Tohumlanmış, ad bazlı bağımsız RNG akışları | `stream(name)`, `snapshot()`, `from_snapshot(data)` |
+| `SimulationCommand` / `CommandLog` | Deterministik komutlar ve sıralı günlük | `advance_steps(n)`, `advance_coast(dt)`, `apply`, `record_steps`, `record_coast`, `apply_range`, `to_json_text`, `from_json_text` |
 | `SimulationHost` | Godot yaşam döngüsü, mod/olay/zaman denetimi | `setup_scenario`, `advance_real_time`, `set_paused`, `set_warp_index`, `reset_scenario`, `is_analytic_coasting`, `effective_warp_multiplier`, `is_auto_slowing`, `next_event`, `last_event`, `pending_coast_time_s` |
 | `OrbitCamera` | Çift duyarlıklı merkez + projeksiyon | `configure`, `world_to_screen`, `screen_to_world`, `pan_by_pixels`, `zoom_at`, `fit_view` |
 | `WorldCanvas` | Çerçeve duyarlı harita, izler, konik | `bind_scenario`, `cycle_frame`, `set_frame`, `current_frame`, `frame_label`, `on_steps_executed`, `on_simulation_advanced`, `predicted_orbit_points` |
@@ -579,19 +587,140 @@ yükseklik `test_hud_rail_fits_720p...` testiyle, genişlik ise ekran görüntü
 doğrulanır. Otomatik satır kaydırma kullanılan etiketlerden kaçınılır (Aşama
 1'de bu, minimum yüksekliği şişirmişti).
 
-### 4.13 Hata Yönetimi
+### 4.13 Deterministik Kayıt, RNG ve Komut Günlüğü (Aşama 5 — kısmi)
+
+> **Durum:** Bu bölümdeki çekirdek sınıflar yazıldı ve test edildi; ancak
+> `SimulationHost` durumu henüz anlık görüntüye dahil değildir, kayıt/yükleme
+> arayüzü ve oynanış komut günlüğü entegrasyonu yoktur. Aşama 5 kapanmadı.
+> Ayrıntılı kalan iş listesi: [`HANDOFF.md`](../HANDOFF.md).
+
+**Neden bit düzeyinde kodlama?** JSON sayıları metin/tamsayı olarak tutulur ve
+`JSON.stringify` bir `float`'ı ondalık metne çevirirken tüm 64 biti garanti
+etmez; ayrıca 64-bit RNG durumları JSON tamsayı aralığını aşabilir. Bu yüzden
+`BitCodec` her `float` ve `int64` değerini 8 ham bayt (küçük-endian) olarak 16
+haneli onaltılık metne çevirir:
+
+```text
+float  → PackedByteArray.encode_double(0, value).hex_encode()
+int64  → PackedByteArray.encode_s64(0, value).hex_encode()
+```
+
+- `-0.0` ile `+0.0` farklı bit desenleridir; kodlayıcı ikisini de korur.
+- `decode_float`/`decode_int64` yalnızca tam 16 haneli onaltılık metin kabul
+  eder; geçersiz metinde `NAN` / `0` döner. Çözülen `float`'ın sonlu olup
+  olmadığı yük doğrulamasında ayrıca denetlenir.
+- `sha256_hex`, `HashingContext` ile UTF-8 metnin SHA-256 özetini döndürür.
+
+**Anlık görüntü (`SimulationSnapshot`, `schema_version = 1`):**
+
+```text
+{
+  "schema_version": 1,
+  "scenario_id": "earth_moon_lab",
+  "fixed_dt_s":  "<hex float>",
+  "time_s":      "<hex float>",
+  "step_count":  250,
+  "bodies":  [ { "id", "display_name", "mass_kg" <hex>, "radius_m" <hex>,
+                 "position" [hex, hex], "velocity" [hex, hex],
+                 "acceleration" [hex, hex], "is_fixed": bool }, ... ],
+  "vessels": [ { "id", "display_name", "primary_body_id",
+                 "position" [hex, hex], "velocity" [hex, hex],
+                 "acceleration" [hex, hex] }, ... ],
+  "diagnostics": { "initial_center_of_mass_m", "initial_center_of_mass_velocity_mps",
+                   "initial_total_momentum_ns", "initial_momentum_scale_ns",
+                   "initial_total_energy_j" }   // vec2'ler [hex, hex], skalerler hex
+}
+```
+
+- `capture()` canlı simülasyonu değiştirmez; gövde/gemi listelerini ve ivme
+  önbelleklerini kopyalar.
+- `restore()` önce `Simulation.new(...)` ile yeni bir simülasyon kurar (bu
+  çağrı ivmeleri ve başlangıç teşhislerini yeniden hesaplar), ardından
+  kayıttaki ivme önbelleklerini, `time_s`, `step_count` ve başlangıç
+  teşhislerini geri yazar. Böylece geri yüklenen simülasyonun bir sonraki canlı
+  adımı veya kıyı sıçraması orijinaliyle aynı bitleri üretir.
+- `from_payload()` sürümü, zorunlu alanları, hex biçimini, sonluluğu, pozitif
+  kütle/yarıçap/`fixed_dt_s` değerlerini, gövde/gemi kimliklerinin benzersizliğini
+  ve `step_count`'un negatif olmayan tam sayı olmasını doğrular; hataları
+  `SnapshotLoadResult` içinde `invalid_payload` veya `unsupported_version` ile
+  döndürür. `primary_body_id` referans bütünlüğü henüz denetlenmez (kalan iş).
+- `equals()` iki anlık görüntüyü kanonik payload JSON metniyle karşılaştırır.
+
+**Kayıt zarfı ve dosya G/Ç (`SimulationStore`):**
+
+```json
+{
+  "format": "kepler_simulation_snapshot",
+  "schema_version": 1,
+  "checksum_sha256": "<payload_json UTF-8 baytlarının SHA-256'sı>",
+  "payload_json": "<SimulationSnapshot.to_payload() JSON metni>"
+}
+```
+
+- Sağlama toplamı, `payload_json` dizesi **tam olarak saklandığı haliyle**
+  hesaplanır; doğrulama yeniden serileştirmeye bağlı değildir.
+- `decode()` hata kodları: `invalid_json`, `invalid_envelope`,
+  `unsupported_version`, `checksum_mismatch`, `invalid_payload`.
+- `load_file()` ek olarak `file_not_found`, `file_read_error` döndürebilir;
+  `save_file()` yazma başarısını `bool` olarak döndürür.
+- Bu mekanizma bütünlük/yanlışlık denetimidir; kötü niyetli değiştirmeye karşı
+  kriptografik imza değildir (saldırgan sağlama toplamını da yeniden
+  hesaplayabilir).
+
+**RNG akışları (`RngStreams`):**
+
+```text
+stream_seed = ilk 8 bayt( SHA-256("<master_seed>:<stream_name>") )  → int64
+```
+
+- Her akış kendi `RandomNumberGenerator` (PCG32) örneğidir; bir akıştan sayı
+  çekmek veya yeni bir akış oluşturmak diğer akışların durumunu etkilemez.
+- `snapshot()` her oluşturulmuş akışın `seed` ve `state` değerlerini hex
+  int64 olarak saklar; `from_snapshot()` bunları geri yükler. Henüz
+  oluşturulmamış bir akış, geri yüklemeden sonra da aynı ana tohum ve addan
+  aynı diziyi türetir.
+- `from_snapshot()` şu an geçersiz girdide sessizce varsayılana döner; host
+  anlık görüntüsüne bağlanırken açık hata doğrulaması eklenmelidir.
+
+**Komut deseni ve günlük (`SimulationCommand`, `CommandLog`):**
+
+- `ADVANCE_STEPS { steps > 0 }` → `Simulation.advance_steps(steps)` (canlı sabit
+  adım); `ADVANCE_COAST { delta_time_s > 0, sonlu }` →
+  `KeplerCoastPropagator.advance(simulation, dt)` (analitik sıçrama).
+- Her iki komut türü de yalnızca ileri zamanı kabul eder ve deterministiktir.
+  `delta_time_s` JSON'da `delta_time_hex` olarak kayıpsız saklanır; `steps`
+  JSON'da tam sayı olarak doğrulanır (en fazla 2⁵³−1).
+- `CommandLog.apply_range(simulation, coast_propagator, start_index, count)`
+  komutları sırayla uygular; geçersiz komut kaydı reddedilir.
+- Günlük biçimi: `{ "format_version": 1, "commands": [ ... ] }`. Hata kodları:
+  `invalid_json`, `invalid_format`, `unsupported_version`, `invalid_command`.
+- Günlük henüz zarf/sağlama toplamı taşımaz ve host'un gerçek zamanlı kare
+  akışına bağlı değildir; Aşama 5 kapanışında bu entegrasyon ve gerekirse
+  sağlama/checksum ele alınmalıdır.
+
+**Doğrulama özeti:** `test_bit_codec_and_snapshot.gd` (bit düzeyi kodlama,
+anlık görüntü gidiş-dönüşü, 500 adımlık gelecek eşitliği, dosya gidiş-dönüşü,
+bozuk/uyumsuz kayıt reddi), `test_rng_streams.gd` (tekrarlanabilirlik,
+bağımsızlık, JSON üzerinden devam), `test_command_replay.gd` (10.000 komutluk
+kesintisiz ↔ yeniden oynatma eşitliği, ara kayıttan devam, JSON gidiş-dönüşü,
+geçersiz günlük/komut reddi).
+
+### 4.14 Hata Yönetimi
 
 - Senaryo hataları `ScenarioLoadResult.error` içinde birleştirilir; `GravityLab`
   başlangıçta hata varsa `push_error` ile konsola yazar ve tam ekran hata paneli
   gösterir.
+- Kayıt hataları `SnapshotLoadResult` / `CommandLogLoadResult` içinde açık
+  `error_code` + `error` çiftiyle döner; sessiz varsayılan yoktur (RNG hariç,
+  yukarıdaki nota bakın).
 - Girdi doğrulaması dış veri sınırındadır (JSON dosyaları güvenilmeyen veri
   sayılır).
 - `assert` yerine açık sonuç tipleri ve testler tercih edilir.
 
 ## 5. Test Stratejisi
 
-- **Çerçeve:** GUT 9.7.1, headless çalışır. 23 test dosyası, 164 test, 2991
-  doğrulama.
+- **Çerçeve:** GUT 9.7.1, headless çalışır. 26 test dosyası, 177 test, 3175
+  doğrulama (Aşama 5 kısmi çekirdek testleri dahil).
 - **Birim testleri:**
   - Aşama 1: `test_vec2d`, `test_fixed_step_accumulator`, `test_gravity_field`,
     `test_velocity_verlet_integrator`, `test_simulation`, `test_scenario_loader`,
@@ -610,7 +739,15 @@ doğrulanır. Otomatik satır kaydırma kullanılan etiketlerden kaçınılır (
     `test_kepler_coast_propagator` (sabit/çift gövde, on-rails gemiler, atomik
     başarısızlık, desteklenmeyen 3 gövde), `test_coast_event_scheduler` (apsis,
     yarıçap geçişi, yüzey teması, deterministik sıralama, yanlış olay üretmeme).
+  - Aşama 5 (kısmi): `test_bit_codec_and_snapshot` (float/int64 hex gidiş-dönüşü,
+    `-0.0`/NaN/sonsuz, anlık görüntünün tüm alanlarda bit eşitliği, 500 adımlık
+    gelecek eşitliği, dosya gidiş-dönüşü, bozuk zarf/sağlama/sürüm/yük reddi),
+    `test_rng_streams` (aynı tohum + ad tekrarlanabilirliği, akış bağımsızlığı,
+    JSON snapshot'ından devam).
 - **Entegrasyon testleri:**
+  - `test_command_replay` — Aşama 5 (kısmi): 10.000 komutluk karışık günlüğün
+    kesintisiz çalıştırmayla bit eşitliği, 5.000 komutta ara kayıttan devam,
+    JSON gidiş-dönüşü sonrası yeniden oynatma, geçersiz günlük/komut reddi.
   - `test_analytic_coast_host` — warp mod seçimi, adımsız Kepler ilerlemesi,
     olay öncesi otomatik yavaşlama, tam olay zamanı ve artık telafisi,
     100.000× ↔ 1.000.000× olay tutarlılığı, canlı modda otomatik yavaşlama,
@@ -668,14 +805,24 @@ doğrulanır. Otomatik satır kaydırma kullanılan etiketlerden kaçınılır (
 | Kıyı modunda gemi on-rails | Tam N-cisim yüksek hız | Analitik yayılımın doğal sınırı; Aşama 7'de yama konik/SOI ile genişletilecek |
 | Olaylara tam kilitlenme + artık telafisi | Olayı aşan adımı yok saymak; büyük artığı taşımak | Olay atlanmaz; 1.000.000× sıçramasının yavaş modda saniyelerce geri ödenmesi önlenir |
 | Efektif warp ve mod satırı ayrımı | İstenen warp'ı göstermeye devam etmek | Kullanıcı gerçekte hangi hızda ilerlediğini ve nedenini görür |
+| Kayıtlarda float/int64 için hex bit kodlaması | JSON ondalık sayıları; `var_to_bytes` | JSON yuvarlaması olmadan tüm 64 bit ve `-0.0`/RNG durumları korunur; veri denetlenebilir metin kalır |
+| Sağlama toplamı `payload_json` ham metni üzerinden | Ayrıştırılmış sözlük üzerinden | JSON anahtar sırası/numara biçimi doğrulamayı etkilemez; bozulma anında yakalanır |
+| Kayıt zarfı + açık `SnapshotLoadResult` | Çıplak JSON; hata fırlatma | Sürüm, bütünlük ve şema hataları UI'da ayırt edilebilir; sessiz yükleme yok |
+| RNG akışlarını addan SHA-256 ile türetmek | Tek global RNG; akışları sırayla tüketmek | Yeni sistem eklemek diğer akışları kaydırmaz; kayıt/geri yükleme ve gelecekteki çoklu sistem için bağımsız tekrarlanabilirlik |
+| Komut deseni (`SimulationCommand`) | Kareleri doğrudan tekrar oynatmak | Aynı komut dizisi farklı makine/kare hızında aynı çekirdek sonucu üretir; kayıt ve yeniden oynatmanın temeli |
 | Otomatik yükleme (autoload) yok | Global servisler | Gizli bağımlılık yok; bileşenler açıkça enjekte edilir |
 
 ## 7. Genişletme Noktaları
 
-- **Kayıt/yükleme ve yeniden oynatma (Aşama 5):** `Simulation`, `SimulationHost`
-  durumu (zaman, mod, olaylar, bekleyen süre, warp) ve senaryo kimliği sürümlü
-  anlık görüntüye yazılacak; komut günlüğü ve tohumlanmış RNG ile deterministik
-  yeniden oynatma kurulacak.
+- **Kayıt/yükleme ve yeniden oynatma (Aşama 5 — kısmi):** Çekirdek
+  `Simulation` anlık görüntüsü, sağlama toplamlı zarf, dosya G/Ç, RNG akışları
+  ve komut günlüğü hazır. Kalan entegrasyon: `SimulationHost` durumunun (warp,
+  duraklatma, `_next_event`/`_last_event`, `_hold_until_sim_s`,
+  `pending_coast_time_s`, accumulator artığı, toplam sayaçlar) sürümlü bir host
+  anlık görüntüsüne eklenmesi; `capture/restore/save/load` API'si ve sinyal
+  yenileme; komut günlüğünün host/oynanış akışına bağlanması; senaryo kimliği
+  ve sürüm uyumu; isteğe bağlı kayıt/yükleme arayüzü. Ayrıntılı sıra:
+  [`HANDOFF.md`](../HANDOFF.md).
 - **Yama konikler / SOI (Aşama 7):** `KeplerCoastPropagator`'un 2 gövde sınırı
   ve gemilerin on-rails yaklaşımı, baskın gövde seçimi ve SOI geçişlerinde
   otomatik yörünge parçası değiştirme ile genelleştirilecek. Olay kuyruğu
@@ -700,8 +847,34 @@ doğrulanır. Otomatik satır kaydırma kullanılan etiketlerden kaçınılır (
 - **Sunum:** Yeni görseller `WorldCanvas`'a yeni gövde stilleri/çizim katmanları
   olarak eklenir; çekirdek durumu asla değiştirmez.
 
-## 8. Aşama 4'ün Bilinen Sınırları
+## 8. Aşama 5 (Kısmi) Durumundaki Bilinen Sınırlar
 
+- **Host durumu kaydedilmiyor:** Anlık görüntü yalnızca `Simulation` çekirdeğini
+  kapsar. `SimulationHost`'un warp'ı, duraklatma durumu, otomatik yavaşlama
+  bekleme penceresi (`_hold_until_sim_s`), `pending_coast_time_s`, accumulator
+  artığı, `_next_event` / `_last_event` ve toplam sayaçları kayda girmez.
+  Kayıttan yükleme şimdilik yeni bir host + `SimulationSnapshot.restore()` ile
+  yapılır; kare zamanlaması ve olay bekleme penceresi birebir devam etmez.
+- **Kayıt/yükleme API'si yalnızca çekirdek seviyesinde:** `SimulationStore`
+  vardır; `GravityLab` sahnelerinde kaydet/yükle düğmesi veya kısayolu yoktur.
+  Kayıt dosyası yolu/uzantısı, kayıt yuvaları ve kullanıcı geri bildirimi
+  henüz tasarlanmadı.
+- **Komut günlüğü host'a bağlı değil:** Yalnızca `advance_steps` ve
+  `advance_coast` çekirdek komutları vardır; gerçek zamanlı kare akışı, warp
+  değişimi, duraklatma ve gelecekteki itki/manevra komutları günlüğe yazılmaz.
+  Günlük zarf/sağlama toplamı taşımaz.
+- **RNG akışları henüz oynanışta kullanılmıyor:** `RngStreams` ve testleri
+  hazırdır; sözleşme/arıza/hava gibi rastgele sistemler geldiğinde host veya
+  ilgili servis tarafından kullanılacak. `from_snapshot()` geçersiz girdiyi
+  sessizce varsayılana çevirir.
+- **`primary_body_id` referansı doğrulanmıyor:** Anlık görüntü yükünde gemi
+  kimliği ve gövde kimlikleri benzersizdir, ancak geminin `primary_body_id`
+  değerinin gerçekten bir gövdeye işaret ettiği henüz denetlenmez.
+- **Taşınabilirlik garantisi sınırlı:** Bit düzeyinde yeniden oynatma aynı
+  Godot sürümü ve aynı platform/derleme için test edilmiştir; farklı işlemci,
+  işletim sistemi veya Godot sürümleri arasında kayan noktalı işlemlerin bit
+  eşitliği garanti edilmez. Sağlama toplamı bütünlük denetimidir, kriptografik
+  imza değildir.
 - Gemiler kütlesiz test parçacıklarıdır; gök cisimlerini çekmez, itki üretmez.
 - Çerçeveler yalnızca dönmeyen inertial çerçevelerdir; yüzey/dönme yok.
 - Kepler kıyısı yalnızca en fazla iki büyük gövdeli sistemlerde çalışır (>2
@@ -729,4 +902,5 @@ doğrulanır. Otomatik satır kaydırma kullanılan etiketlerden kaçınılır (
 - Sistem görünümünde küçük cisimler için görsel taban yarıçapı kullanılır;
   gerçek yarıçap oranı ancak yeterince yakınlaşınca birebir görünür.
 - Çarpışma/yüzey yoktur; cisimler birbirinin içinden geçebilir (Aşama 21).
-- Kayıt/yükleme, ses ve yerelleştirme altyapısı henüz yok.
+- Kayıt/yükleme arayüzü, ses ve yerelleştirme altyapısı henüz yok (kayıt
+  çekirdeği için yukarıdaki Aşama 5 notlarına bakın).

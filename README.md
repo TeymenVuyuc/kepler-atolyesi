@@ -4,16 +4,50 @@ Gerçekçi fizik tabanlı, 2B uzay ve roket mühendisliği simülasyonu.
 Godot 4.8 ve GDScript ile geliştirilir; fizik çekirdeği motordan bağımsız,
 deterministik ve test edilebilir biçimde tasarlanır.
 
-**Durum:** Aşama 4 tamamlandı — Zaman Hızlandırma ve Analitik Yörünge Yayılımı.
-Kullanıcı yeni aşamalara onay beklemeden geçilmesini yetkilendirdi (26 Aralık
-2026). Ayrıntılı plan: [`ROADMAP.md`](ROADMAP.md). Zorluk hedefi:
-Spaceflight Simulator seviyesinde erişilebilirlik — [`docs/difficulty.md`](docs/difficulty.md).
+**Durum:** Aşama 1–4 tamamlandı ve doğrulandı. **Aşama 5 (Deterministik
+Çekirdek, Kayıt ve Yükleme) kısmi ilerliyor:** kayıt/yükleme çekirdeği,
+tohumlanmış RNG akışları ve komut günlüğü yazıldı, testleri yeşil; host
+entegrasyonu, kayıt/yükleme arayüzü ve kapanış raporu kaldı. Ayrıntılı plan:
+[`ROADMAP.md`](ROADMAP.md). Zorluk hedefi: Spaceflight Simulator seviyesinde
+erişilebilirlik — [`docs/difficulty.md`](docs/difficulty.md).
+
+> **Projeyi devralacak geliştirici/AI için:** Güncel durum, çalıştırma
+> komutları, mimari, tuzaklar ve sıradaki adımlar tek yerde:
+> [`HANDOFF.md`](HANDOFF.md). Aşama 5'in yarım kalan işleri:
+> [`docs/phases/phase-05.md`](docs/phases/phase-05.md).
 
 ![Aşama 4 — Kepler kıyısı modu, 1.000.000× hızda eliptik yörünge](docs/screenshots/phase-04-coast-high-warp.png)
 
 ![Aşama 4 — Apoapsis öncesi otomatik yavaşlama](docs/screenshots/phase-04-auto-slow.png)
 
 ## Şu An Ne Var?
+
+### Aşama 5 (kısmi) — Deterministik Çekirdek, Kayıt ve Yükleme
+
+- **`BitCodec`:** `float` ve 64-bit tamsayıları 16 haneli onaltılık metne
+  kayıpsız kodlar (`-0.0`, NaN, büyük RNG durumları dahil). JSON'un ondalık
+  sayı yuvarlamasına güvenmeden bit düzeyinde gidiş-dönüş sağlar.
+- **`SimulationSnapshot`:** gövde/gemi konum, hız, ivme önbellekleri, zaman,
+  adım sayısı, sabit `dt`, senaryo kimliği ve başlangıç teşhislerini sürümlü
+  yükle (`schema_version = 1`). Geri yüklenen simülasyon sonraki adımları
+  orijinaliyle bit düzeyinde aynı çalıştırır.
+- **`SimulationStore`:** anlık görüntüyü SHA-256 sağlama toplamlı bir JSON
+  zarfına sarar; `encode` / `decode` / `save_file` / `load_file`. Bozuk JSON,
+  yanlış biçim, sağlama toplamı uyuşmazlığı, bilinmeyen sürüm, geçersiz yük ve
+  dosya hataları açık `error_code` değerleriyle reddedilir.
+- **`RngStreams`:** tek ana tohumdan ad bazlı bağımsız PCG32 akışları türetir
+  (`"<tohum>:<akış adı>"` SHA-256'sının ilk 64 biti). Bir akışı çekmek veya yeni
+  akış açmak diğerlerini etkilemez; anlık görüntü JSON üzerinden tam durumla
+  geri yüklenir.
+- **`SimulationCommand` / `CommandLog`:** `advance_steps` ve `advance_coast`
+  komutlarını sırayla kaydeder, JSON'a yazıp okur ve bir simülasyona uygular.
+  `10.000` komutluk karışık günlük, kesintisiz çalıştırmayla bit düzeyinde aynı
+  durumu üretir; ara kayıttan devam da aynı sonucu verir.
+- **Henüz yok:** `SimulationHost` durumunun (warp, duraklatma, olay bekleme
+  penceresi, bekleyen kıyı süresi, accumulator artığı, son olay) kayda dahil
+  edilmesi; oynanış komutlarının günlüğe bağlanması; kayıt/yükleme arayüzü;
+  Aşama 5 kapanış raporu ve temiz klon doğrulaması. Bunlar
+  [`HANDOFF.md`](HANDOFF.md) içinde sıraya kondu.
 
 ### Aşama 4 — Zaman Hızlandırma ve Analitik Yörünge Yayılımı
 
@@ -77,12 +111,15 @@ Spaceflight Simulator seviyesinde erişilebilirlik — [`docs/difficulty.md`](do
 - JSON senaryolarından doğrulamalı yükleme; dairesel başlangıç yörüngeleri.
 - Yakınlaştırılabilir, kaydırılabilir 2B harita; özgün vektörel Dünya, Ay ve
   gemi çizimi; ölçek çubuğu ve Türkçe telemetri.
-- 164 GUT testi (2991 doğrulama): birim, fizik, N-cisim, çerçeve dönüşümü,
-  yörünge elemanları, konik kesit, Kepler yayılımı, olay zamanlama, otomatik
-  yavaşlama, performans bütçesi, senaryo doğrulama ve sahne entegrasyonu.
+- 26 test dosyasında 177 GUT testi (3175 doğrulama): birim, fizik, N-cisim,
+  çerçeve dönüşümü, yörünge elemanları, konik kesit, Kepler yayılımı, olay
+  zamanlama, otomatik yavaşlama, performans bütçesi, senaryo doğrulama, sahne
+  entegrasyonu, kayıt gidiş-dönüşü, komut yeniden oynatma ve RNG akışları.
 
-**Kapsam dışı (sonraki aşamalar):** manevra düğümleri, kayıt/yükleme, roket/
-parça sistemi, atmosfer, ses. Bunlar `ROADMAP.md` içinde sırayla tanımlıdır.
+**Kapsam dışı (sonraki aşamalar):** manevra düğümleri, roket/parça sistemi,
+atmosfer, ses, kayıt/yükleme arayüzü ve host durumu kaydı. Bunlar
+`ROADMAP.md` içinde sırayla tanımlıdır; Aşama 5'in kalanları
+[`HANDOFF.md`](HANDOFF.md) içindedir.
 
 ## Kurulum
 
@@ -90,15 +127,16 @@ Bu makinede kurulan araçlar:
 
 | Araç | Sürüm | Konum / Not |
 |---|---|---|
-| Godot Engine | 4.8.stable | WinGet paketi; `C:\Users\KerimAlp\Tools\bin\godot.cmd` sarmalayıcısı kullanıcı PATH'inde |
-| Git (MinGit) | 2.56.1.windows.2 | `C:\Users\KerimAlp\Tools\Git\cmd\git.exe`; kullanıcı PATH'inde |
+| Godot Engine | 4.8.stable | Sistem aracı; `godot` komutu PATH'te olmalı (WinGet kurulumu desteklenir) |
+| Git | 2.56.1 veya üzeri | `git` komutu PATH'te olmalı |
 | GUT | 9.7.1 | `addons/gut/` altında depoya dahil (MIT) |
 | Instrument Sans | değişken TTF | `assets/fonts/` (SIL OFL 1.1) |
 | IBM Plex Mono | Regular / Medium / SemiBold | `assets/fonts/` (SIL OFL 1.1) |
 
-> Yeni açılan bir terminalde `godot --version` ve `git --version` çalışır.
-> Açık terminal PATH değişikliğini görmediyse terminali yeniden açın veya
-> `scripts/` altındaki betikleri kullanın (Godot'u otomatik bulurlar).
+> `scripts/*.ps1` betikleri Godot'u `PATH` üzerinden, yoksa WinGet paket
+> klasöründen otomatik bulur. Yeni bir terminalde `godot --version` ve
+> `git --version` çalışmıyorsa terminali yeniden açın veya betikleri doğrudan
+> kullanın. Ayrıntılı yerel ortam notları `HANDOFF.md` içindedir.
 
 ## Çalıştırma
 
@@ -194,6 +232,8 @@ döner.
 ```text
 kepler-atolyesi/
 ├─ project.godot
+├─ README.md
+├─ HANDOFF.md                 # devralan geliştirici/AI için güncel durum ve yol haritası
 ├─ ROADMAP.md
 ├─ data/scenarios/
 │  ├─ gravity_lab.json        # Aşama 1: sabit Dünya, 12.000 km yörünge
@@ -213,7 +253,11 @@ kepler-atolyesi/
 │  │  ├─ orbital/             orbital_elements.gd, orbital_elements_result.gd, orbital_mechanics.gd,
 │  │  │                       kepler_propagator.gd, kepler_propagation_result.gd,
 │  │  │                       coast_event.gd, coast_event_scheduler.gd
-│  │  └─ simulation/          simulation.gd, fixed_step_accumulator.gd, kepler_coast_propagator.gd
+│  │  ├─ simulation/          simulation.gd, fixed_step_accumulator.gd, kepler_coast_propagator.gd
+│  │  ├─ persistence/         bit_codec.gd, simulation_snapshot.gd, simulation_store.gd,
+│  │  │                       snapshot_load_result.gd          # Aşama 5 (kısmi)
+│  │  └─ determinism/         rng_streams.gd, simulation_command.gd, command_log.gd,
+│  │                          command_log_load_result.gd      # Aşama 5 (kısmi)
 │  ├─ app/                    scenario_loader.gd, scenario_data.gd, simulation_host.gd, gravity_lab.gd, boot.gd
 │  ├─ view/                   orbit_camera.gd, world_canvas.gd
 │  └─ ui/                     gravity_lab_hud.gd, telemetry_format.gd, ui_tokens.gd
@@ -227,7 +271,7 @@ kepler-atolyesi/
 └─ docs/
    ├─ architecture.md
    ├─ difficulty.md           # Spaceflight Simulator seviyesi zorluk araştırması
-   ├─ phases/phase-01.md ... phase-04.md
+   ├─ phases/phase-01.md ... phase-04.md, phase-05.md (kısmi durum raporu)
    ├─ LEARNING_LOG.md
    ├─ THIRD_PARTY.md
    └─ screenshots/
@@ -299,6 +343,38 @@ Birincil gövdeye göre bağıl durum `(r, v)` ve `μ = G·M_birincil` için:
 - >2 büyük gövdeli sistemlerde yüksek warp istenirse canlı mod ve 5000 adım/kare
   tavanı geçerlidir (gelecekte yama koniklerle genelleştirilecek).
 
+### Deterministik Kayıt, RNG ve Komut Günlüğü (Aşama 5 — kısmi)
+
+- **Bit düzeyinde kodlama:** `BitCodec.encode_float` / `decode_float` ve
+  `encode_int64` / `decode_int64`, IEEE-754 `double` ve işaretli 64-bit
+  tamsayının ham baytlarını küçük-endian 16 haneli onaltılık metne çevirir.
+  `0.0` ile `-0.0` ayrı kodlanır; `NaN`/sonsuz değerler kodlanabilir, ancak
+  anlık görüntü yükü sonlu değerleri kabul eder.
+- **Anlık görüntü zarfı:** `SimulationStore.encode` yükü JSON'a çevirip
+  `payload_json` olarak saklar ve `checksum_sha256 = SHA-256(payload_json)`
+  hesaplar. Zarf:
+  `{ format: "kepler_simulation_snapshot", schema_version: 1, checksum_sha256, payload_json }`.
+  Sağlama toplamı doğrulaması JSON anahtar sırasından bağımsızdır; zarf veya
+  yük sürümü uyuşmazsa `unsupported_version`, sağlama tutmazsa
+  `checksum_mismatch`, bozuk JSON'da `invalid_json`, yanlış yapıda
+  `invalid_envelope` / `invalid_payload`, eksik dosyada `file_not_found`
+  döner. Bu bir bütünlük denetimidir; kriptografik imza değildir.
+- **Geri yükleme:** `SimulationSnapshot.restore()`, ivme önbellekleri ve
+  başlangıç teşhisleri dahil yeni bir `Simulation` kurar; `Simulation.new`'in
+  tazelediği ivmeler kayıttaki değerlerle geri yazılır. Böylece canlı
+  Velocity Verlet adımları ve analitik kıyı sıçramaları kayıttan sonra da
+  orijinaliyle aynı bitleri üretir.
+- **RNG akışları:** `RngStreams.new(tohum).stream("ad")` her akış için
+  `SHA-256("<tohum>:<ad>")` özetinin ilk 64 bitini tohum yapar. Akışlar
+  birbirinden bağımsızdır; `snapshot()` / `from_snapshot()` her akışın tohum
+  ve iç durumunu 64-bit hex olarak taşır. Gelecekte sözleşmeler, arızalar ve
+  hava gibi sistemler bu akışları kullanacak.
+- **Komut günlüğü:** `SimulationCommand.advance_steps(n)` ve
+  `SimulationCommand.advance_coast(dt)` yalnızca ileri zamanı kabul eder.
+  `CommandLog` bunları sırayla JSON'a yazar; `apply_range()` bir simülasyona
+  uygular. Günlük biçimi `{ format_version: 1, commands: [...] }` olup
+  `delta_time_hex` kayıpsız hex floats kullanır.
+
 ### Doğrulanan Sayısal Sonuçlar
 
 | Senaryo | Ölçüm | Sonuç | Eşik |
@@ -308,7 +384,10 @@ Birincil gövdeye göre bağıl durum `(r, v)` ve `μ = G·M_birincil` için:
 | Kepler yayılımı, hiperbol/parabol | Bağımsız çözüme karşı ve zaman tersinirliği | Geçti | `< 1×10⁻⁹` / `< 1×10⁻⁶ r` |
 | 20 gemi, 1.000.000× Kepler kıyısı | Kare süresi (120 kare) | Ortalama ~1,3 ms, azami ~2–4 ms | `< 16 ms` |
 | 100.000× ve 1.000.000× kıyı | Aynı olayın zamanı ve durumu | Geçti | `< 1×10⁻⁶` bağıl |
-|---|---|---|---|
+| Snapshot gidiş-dönüşü (karışık canlı + kıyı) | Tüm alanların bitleri ve sonraki 500 adım | Birebir aynı | Bit eşitliği |
+| 10.000 komutluk günlük (5.000 adım + 5.000 kıyı komutu; toplam 10.000 adım) | Kesintisiz çalıştırma ve ara kayıttan devam | Birebir aynı | Bit eşitliği |
+| Bozuk JSON / sağlama / sürüm / yük | Açık hata kodu | Reddedildi | Hata kodu zorunlu |
+| Farklı RNG akışları, aynı ana tohum | Bir akışı çekmek diğerini etkilemez | Geçti | Dizi eşitliği |
 | Sentetik ikili, 100 tur (dt = 1,1 s) | Periyot bağıl hatası | `6,46×10⁻⁵` | `< 1×10⁻⁴` |
 | Sentetik ikili, 100 tur | Azami bağıl enerji sapması | `9,39×10⁻⁹` | `< 5×10⁻⁴` |
 | Sentetik ikili, 10.000 adım | Bağıl momentum hatası | `≈ 0` | `< 1×10⁻¹⁰` |
@@ -318,17 +397,30 @@ Birincil gövdeye göre bağıl durum `(r, v)` ve `μ = G·M_birincil` için:
 | Tüm konik sınıfları | Odak-doğrultman (focus-directrix) artığı | Test eşiğinin çok altında | `< 1×10⁻⁶·ölçek` |
 | Radyal/dejenere girdiler | NaN sayısı | `0`, açık hata kodu | Hata kodu zorunlu |
 
+## Lisans
+
+Bu depo public olarak yayınlansa da proje kodu için henüz proje düzeyi bir
+lisans seçilmedi; aksi yazılı izin olmadan tüm hakları saklıdır. Üçüncü taraf
+bileşenler (Godot, GUT, yazı tipleri) kendi lisanslarına tabidir; ayrıntılar:
+[`docs/THIRD_PARTY.md`](docs/THIRD_PARTY.md). Proje lisansı kullanıcı tercihiyle
+belirlenecektir.
+
 ## Belgeler
 
+- [`HANDOFF.md`](HANDOFF.md) — **devir teslim rehberi:** güncel durum, çalışma
+  komutları, mimari özet, Aşama 5'in kalanları, tuzaklar ve sıradaki adımlar.
 - [`ROADMAP.md`](ROADMAP.md) — 50 aşamanın hedefleri, teslimatları, test
   kriterleri ve öğrenme odakları.
 - [`docs/architecture.md`](docs/architecture.md) — katmanlar, veri akışı,
-  N-cisim, çerçeveler, yörünge modülü, teşhisler ve genişletme noktaları.
+  N-cisim, çerçeveler, yörünge modülü, teşhisler, kayıt çekirdeği ve
+  genişletme noktaları.
 - [`docs/phases/phase-01.md`](docs/phases/phase-01.md) — Aşama 1 raporu.
 - [`docs/phases/phase-02.md`](docs/phases/phase-02.md) — Aşama 2 raporu.
 - [`docs/phases/phase-03.md`](docs/phases/phase-03.md) — Aşama 3 raporu.
 - [`docs/phases/phase-04.md`](docs/phases/phase-04.md) — Aşama 4 raporu,
   Kepler yayılımı, olay güdümlü zaman denetimi ve öğrenilen kavramlar.
+- [`docs/phases/phase-05.md`](docs/phases/phase-05.md) — Aşama 5 **kısmi
+  durum raporu**: yapılan çekirdek işler, kanıtlar ve kalan işler.
 - [`docs/difficulty.md`](docs/difficulty.md) — Spaceflight Simulator seviyesi
   zorluk araştırması ve erişilebilirlik ilkeleri.
 - [`docs/LEARNING_LOG.md`](docs/LEARNING_LOG.md) — aşama aşama öğrenme günlüğü.
@@ -337,6 +429,12 @@ Birincil gövdeye göre bağıl durum `(r, v)` ve `μ = G·M_birincil` için:
 
 ## Sonraki Adım
 
+Aşama 1–4 tamamlandı. Aşama 5'in çekirdek kayıt/RNG/komut günlüğü işleri
+tamamlanmış ve test edilmiş durumda; sıradaki iş bu aşamayı kapatmak (host
+durumu kaydı, entegrasyon, arayüz kararı, rapor ve temiz klon doğrulaması),
+ardından **Aşama 6 — 2B Harita, Kamera ve Uzaklık Ölçeği**'ne geçmektir.
+Devralan geliştirici/AI için ayrıntılı sıra: [`HANDOFF.md`](HANDOFF.md).
+
 Kullanıcı (26 Aralık 2026) yeni aşamalara onay beklemeden geçilmesini
-yetkilendirdi. Sıradaki aşama **Aşama 5 — Deterministik Çekirdek, Kayıt ve
-Yükleme**; yalnızca kullanıcı tercihi gerektiren kararlarda danışılır.
+yetkilendirdi; yalnızca kullanıcı tercihi gerektiren kararlarda (ör. proje
+lisansı, dünya ölçeği, kayıt arayüzü kapsamı) danışılır.

@@ -224,7 +224,7 @@ Kepler Kıyı Laboratuvarı ve HUD olay/mode satırları tamamlandı. 20 gemi
 `1.000.000×` hızda ortalama `~1,3 ms`, azami `~2–4 ms` kare süresiyle ilerledi.
 Ayrıntı: `docs/phases/phase-04.md`.
 
-## Aşama 5 — [ ] Deterministik Çekirdek, Kayıt ve Yükleme
+## Aşama 5 — [~] Deterministik Çekirdek, Kayıt ve Yükleme
 
 **Hedef:** Simülasyon durumunu sürümlü biçimde kaydetmek, yüklemek ve komut
 günlüğüyle deterministik yeniden oynatmak.
@@ -243,6 +243,23 @@ günlüğüyle deterministik yeniden oynatmak.
 
 **Öğrenme odağı:** Serileştirme, sürümleme, deterministik RNG, komut deseni,
 yeniden oynatma.
+
+**Kısmi ilerleme notu (26 Aralık 2026):** Aşama 5'in çekirdek katmanı büyük
+ölçüde yazıldı ve test edildi; aşama henüz kapanış kapısından geçmedi.
+Tamamlananlar: `BitCodec` (IEEE-754 / int64 kayıpsız hex kodlama),
+`SimulationSnapshot` (sürümlü, bit düzeyinde geri yüklenebilir çekirdek
+durumu), `SimulationStore` (SHA-256 sağlama toplamlı zarf, JSON dosya
+kaydet/yükle, açık hata kodları), `RngStreams` (tohumdan türetilen bağımsız
+akışlar ve anlık görüntü), `SimulationCommand` / `CommandLog` (adım ve kıyı
+komutları, JSON gidiş-dönüşü, 10.000 komutluk yeniden oynatma). Bu sırada
+26 test dosyasında 177 test / 3175 doğrulama yeşil. Kalanlar: `SimulationHost`
+durumunun (warp, duraklatma, olay bekleme penceresi, bekleyen kıyı süresi,
+accumulator artığı, son olay) anlık görüntüye ve kaydet/yükle API'sine
+bağlanması; komut günlüğünün host/oynanış akışına bağlanması; isteğe bağlı
+kayıt/yükleme arayüzü; `docs/phases/phase-05.md` raporunun tamamlanması,
+`README.md` / `docs/architecture.md` / öğrenme günlüğünün güncellenmesi ve
+temiz klon doğrulaması. Ayrıntılı devir notu: [`HANDOFF.md`](HANDOFF.md).
+Durum satırı: `[~]` (üzerinde çalışılıyor).
 
 ## Aşama 6 — [ ] 2B Harita, Kamera ve Uzaklık Ölçeği
 
@@ -1146,5 +1163,9 @@ yayın kalitesi.
 | VII. Sunum, Erişilebilirlik ve Yayın | 48–50 | 0 |
 | **Toplam** | **50** | **4** |
 
-> Sonraki aşama: **Aşama 5 — Deterministik Çekirdek, Kayıt ve Yükleme.**
+> Devam eden aşama: **Aşama 5 — Deterministik Çekirdek, Kayıt ve Yükleme**
+> (`[~]` kısmi: çekirdek kayıt/RNG/komut günlüğü tamam; host entegrasyonu,
+> rapor ve kapanış doğrulaması sürüyor). Sonraki aşama: **Aşama 6 — 2B Harita,
+> Kamera ve Uzaklık Ölçeği.**
 > Kullanıcı yeni aşamalara onay beklemeden geçilmesini yetkilendirdi (26 Aralık 2026).
+> Devir teslim notu: [`HANDOFF.md`](HANDOFF.md).

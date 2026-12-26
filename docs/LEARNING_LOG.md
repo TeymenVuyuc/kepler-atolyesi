@@ -202,6 +202,75 @@ olayları kaçırmayan otomatik yavaşlama/telafi mekanizması kurduk.
 
 ---
 
+## Aşama 5 (kısmi) — Deterministik Çekirdek, Kayıt ve Yükleme (26 Aralık 2026)
+
+**Tek cümlelik özet:** Simülasyon çekirdeğini bit düzeyinde kaydedip geri
+yükleyen, bozuk/uyumsuz kayıtları açık kodlarla reddeden, tohumlanmış bağımsız
+RNG akışları ve 10.000 komutluk deterministik yeniden oynatma sağlayan çekirdek
+katman yazıldı ve test edildi; host entegrasyonu, arayüz ve kapanış raporu
+devralan geliştiriciye kaldı.
+
+### Öğrendiğimiz/kullandığımız kavramlar
+
+| Kavram | Bu projedeki karşılığı | Neden önemli? |
+|---|---|---|
+| Bit düzeyinde serileştirme | `BitCodec` + IEEE-754/int64 hex | JSON ondalık sayı yuvarlaması `-0.0` ve 64-bit RNG durumunu bozabilir; ham baytlar tüm bitleri korur |
+| Küçük-endian bayt düzeni | `PackedByteArray.encode_double` / `decode_double` | Aynı platformda yazılan hex'in aynı baytlara çözülmesini garanti eder; platformlar arası bit eşitliği ayrıca ele alınmalı |
+| Sürümleme | `schema_version` (zarf + yük) | Eski/yeni kayıtların sessizce yanlış yorumlanmasını önler; `unsupported_version` açık hata |
+| Bütünlük sağlama toplamı | `SimulationStore` zarfındaki `checksum_sha256` | Bozulma veya elle değiştirmeyi yakalar; imza olmadığı için kötü niyetli saldırganı durdurmaz |
+| Kanonik zarf | `payload_json` ham metni üzerinden hash | JSON anahtar sırası veya biçim farkı doğrulamayı bozmaz |
+| Açık hata sonuçları | `SnapshotLoadResult`, `CommandLogLoadResult` | `assert`/exception yerine testte ve UI'da ayırt edilebilir hata kodları |
+| Deterministik RNG türetimi | `RngStreams.stream(name)` = SHA-256(tohum:ad) | Yeni rastgele sistem eklemek eski sistemlerin rastgele dizisini kaydırmaz |
+| RNG durumunun kaydı | `seed` + `state` hex int64 | Üretilen sayı dizisi kayıttan sonra kaldığı yerden aynen devam eder |
+| Komut deseni (Command pattern) | `SimulationCommand` | Kullanıcı/sistem niyetini veriye çevirir; aynı komut dizisi aynı sonucu üretir |
+| Yeniden oynatma (replay) | `CommandLog.apply_range` | Kayıt + komut günlüğü, kare hızından bağımsız doğrulanabilir gelecek üretir |
+| Atomik / yan etkisiz geri yükleme | `SimulationSnapshot.restore` | `Simulation.new`'in tazelediği ivmeleri kayıttan geri yazar; sonraki adımlar orijinalle aynı olur |
+| Ara kayıttan devam | 5.000 komutta snapshot + kalan komutlar | Uzun oyunlarda bellek/hesap maliyetini bölerek aynı sonuca ulaşmayı doğrular |
+| Testin kendi hatalarını ayıklamak | `def` yazım hatası, `-0.0` sabit katlama | GUT parse hatası veren dosyayı atlayıp 0 dönebilir; `scripts/test.ps1` bu yüzden uyarıları hata sayar. GDScript `-0.0` sabitini +0.0'a katlayabilir; test ham bit deseninden üretmeli |
+
+### Bu kısımda karşılaşılan somut sorunlar
+
+1. **`def` yazım hatası:** `test_rng_streams.gd` içinde `func` yerine `def`
+   yazılınca GUT dosyayı "does not extend GutTest" diye atladı; süreç yine de
+   hata kodu döndürdü çünkü `test.ps1` uyarıları hata sayıyor. Ders: test
+   sayısı düşerse yeşil sayma.
+2. **`-0.0` sabit katlama:** GDScript'te `-1.0 * 0.0` veya `-0.0` sabiti
+   +0.0'a katlanabildi; `BitCodec.encode_float` doğruydu ama test yanlış
+   kırmızıydı. Çözüm: negatif sıfırı `"0000000000000080"` hex bit deseninden
+   `decode_float` ile üretip bu desenin korunduğunu doğrulamak.
+3. **Testte string indeksleme:** GDScript `String` karakter atamasını desteklemez;
+   sağlama toplamı testinde değiştirilen yük metni `substr` ile parçalardan
+   yeniden kuruldu.
+
+### Kendini kontrol et
+
+1. Neden `JSON.stringify(0.1)` ile kaydedip geri okumak bit düzeyinde eşitlik
+   garantisi vermez? `BitCodec` bunu nasıl çözer?
+2. Sağlama toplamı `payload_json` ham metni üzerinden neden hesaplanır? Sözlük
+   üzerinden hesaplansa hangi sorun çıkardı?
+3. `SimulationSnapshot.restore()` neden ivmeleri kayıttan yeniden yazar?
+   `Simulation.new` zaten ivmeleri hesaplıyor; fark ne olurdu?
+4. Aynı ana tohumdan "contracts" ve "weather" akışları neden birbirini
+   etkilemez? Bu tasarımın kayıt/geri yükleme açısından avantajı nedir?
+5. `AdvanceSteps(n)` komutunu gerçek zamanlı kare döngüsü yerine günlüğe yazmak
+   neden yeniden oynatmayı kolaylaştırır? Kare hızları farklı iki makinede ne
+   olurdu?
+6. Sağlama toplamı hangi hataları yakalar, hangilerini yakalamaz? "Bütünlük" ile
+   "kimlik doğrulama" arasındaki fark nedir?
+7. `SimulationHost` kaydına hangi alanlar eklenmezse yükleme sonrası otomatik
+   yavaşlama veya kıyı artığı farklı davranır? (İpucu: `_hold_until_sim_s`,
+   `pending_coast_time_s`, accumulator artığı, warp, `_last_event`.)
+
+### Sonraki aşama için merak
+
+- Host anlık görüntüsü, `SimulationSnapshot`'ı sarmalayıp senaryo kimliğiyle
+  birlikte nasıl sürümlenmeli? Yüklemeden sonra `GravityLab` HUD'u ve haritası
+  hangi sinyallerle tutarlı hale getirilmeli?
+- Komut günlüğü ileride itki, kademe ayrılması ve manevra düğümü gibi
+  komutlarla genişlerken zarf/sağlama toplamı ve sürüm göçü nasıl olmalı?
+
+---
+
 ## Şablon (sonraki aşamalar için)
 
 ```markdown
