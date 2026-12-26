@@ -120,7 +120,7 @@ senaryosu ve `T` ile değiştirilebilen Kütle merkezi / Dünya / Ay görünüm
 `0`; Dünya–Ay senaryosunda 3 tur sonunda periyot hatası `3,07×10⁻⁵`. Ayrıntı:
 `docs/phases/phase-02.md`.
 
-## Aşama 3 — [ ] Yörünge Elemanları ve Konik Kesit Tahmini
+## Aşama 3 — [x] Yörünge Elemanları ve Konik Kesit Tahmini
 
 **Hedef:** Durum vektöründen yörünge elemanlarını hesaplamak, yörüngeyi konik
 kesit olarak çizmek ve HUD'da Ap/Pe/periyot göstermek.
@@ -141,6 +141,13 @@ kesit olarak çizmek ve HUD'da Ap/Pe/periyot göstermek.
 
 **Öğrenme odağı:** Kepler yasaları, enerji/açısal momentum, konik kesitler,
 koordinat dönüşümleri.
+
+**Tamamlanma notu (26 Aralık 2026):** `OrbitalMechanics`, `OrbitalElements`,
+`OrbitalElementsResult`; dairesel/elips/parabol/hiperbol sınıflandırması, ters
+yönlü yörüngeler, vis-viva, konik örnekleme, HUD Yörünge paneli ve haritada
+tahmini yörünge çizgisi tamamlandı. Durum → eleman → durum gidiş-dönüşü ve odak
+denklemi testleri geçti; radyal/dejenere girdiler NaN üretmeden açık hata kodu
+döndürüyor. Ayrıntı: `docs/phases/phase-03.md`.
 
 ## Aşama 4 — [ ] Zaman Hızlandırma ve Analitik Yörünge Yayılımı
 
@@ -1075,14 +1082,14 @@ yayın kalitesi.
 
 | Bölüm | Aşamalar | Tamamlanan |
 |---|---|---|
-| I. Çekirdek Fizik ve Yörünge Mekaniği | 1–8 | 2 |
+| I. Çekirdek Fizik ve Yörünge Mekaniği | 1–8 | 3 |
 | II. Roket Mühendisliği ve Araç Sistemleri | 9–18 | 0 |
 | III. Yüzey Operasyonları ve Uçuş | 19–27 | 0 |
 | IV. Güneş Sistemi ve Gezegenler Arası | 28–35 | 0 |
 | V. Kariyer, Ekonomi ve İlerleme | 36–43 | 0 |
 | VI. Dünya Simülasyonu, Kayıt ve Ölçek | 44–47 | 0 |
 | VII. Sunum, Erişilebilirlik ve Yayın | 48–50 | 0 |
-| **Toplam** | **50** | **2** |
+| **Toplam** | **50** | **3** |
 
-> Sonraki aşama: **Aşama 3 — Yörünge Elemanları ve Konik Kesit Tahmini.**
+> Sonraki aşama: **Aşama 4 — Zaman Hızlandırma ve Analitik Yörünge Yayılımı.**
 > Kullanıcı onayı olmadan başlanmaz.

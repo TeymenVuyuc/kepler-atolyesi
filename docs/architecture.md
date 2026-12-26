@@ -1,6 +1,6 @@
 # Mimari
 
-Bu belge Kepler Atölyesi'nin katmanlarını, veri akışını, Aşama 1–2'de alınan
+Bu belge Kepler Atölyesi'nin katmanlarını, veri akışını, Aşama 1–3'te alınan
 tasarım kararlarını ve sonraki aşamalarda nereden genişletileceğini anlatır.
 
 ## 1. Tasarım Hedefleri
@@ -33,7 +33,7 @@ tasarım kararlarını ve sonraki aşamalarda nereden genişletileceğini anlat�
 │ view/ + ui/                  │  │ core/                       │
 │ WorldCanvas, OrbitCamera,    │  │ Vec2d, states, GravityField,│
 │ GravityLabHud, Telemetry...  │  │ Integrator, Simulation,     │
-│ Durumu yalnızca OKUR.        │  │ ReferenceFrames, Diagnostics│
+│ Durumu yalnızca OKUR.        │  │ ReferenceFrames, Orbital... │
 └──────────────────────────────┘  └─────────────────────────────┘
 ```
 
@@ -66,11 +66,12 @@ SimulationHost._process(delta)      (src/app/simulation_host.gd)
           ├─ WorldCanvas.on_steps_executed() → gövde ve gemi izlerine örnek ekle
           └─ GravityLab._refresh_telemetry()
                 ├─ HUD uydu telemetrisi (birincil gövdeye göre)
+                ├─ HUD Yörünge paneli: elements_from_state(rel_state, mu_primary)
                 └─ HUD sistem teşhisleri (tüm N-cisim sistemi)
    ▼
 WorldCanvas._process() → queue_redraw()
    └─ _draw(): seçili görünüm çerçevesine göre göreli konumları OrbitCamera
-              ile ekrana projekte eder
+              ile ekrana projekte eder; uydunun osculating koniğini çizer
 ```
 
 Önemli ayrım: **Zaman hızı simülasyon adımını değiştirmez.** Her zaman aynı
@@ -91,11 +92,14 @@ WorldCanvas._process() → queue_redraw()
 | `VelocityVerletIntegrator` | Simplektik adım | `step_system(bodies, vessels, dt, gravity)`, `step(vessel, bodies, dt, gravity)` |
 | `Simulation` | Durum, adım, teşhisler | `step()`, `advance_steps(n)`, `specific_energy_of(v)`, `center_of_mass()`, `total_momentum()`, `total_energy_j()`, `relative_energy_drift()`, `linear_momentum_relative_error()`, `center_of_mass_drift_m()` |
 | `FixedStepAccumulator` | Gerçek zaman → tam adım | `advance(real_dt, warp) → int`, `pending_time_s()`, `reset()` |
+| `OrbitalElements` | 2B osculating yörünge elemanları | `classification`, `semi_major_axis_m`, `eccentricity`, `semi_latus_rectum_m`, `argument_of_periapsis_rad`, `true_anomaly_rad`, `periapsis_radius_m`, `apoapsis_radius_m`, `orbital_period_s`, `specific_energy_j_per_kg`, `specific_angular_momentum_m2_s`, `is_bound()`, `is_prograde()` |
+| `OrbitalElementsResult` | Açık sonuç / hata kodu | `status` (`OK`/`RADIAL`/`INVALID`), `elements`, `error_code` (`radial_orbit`, `invalid_radius`, `invalid_mu`, `non_finite_state`), `is_ok()` |
+| `OrbitalMechanics` | Saf yörünge matematiği | `elements_from_state`, `state_from_elements`, `vis_viva_speed`, `sample_conic`, `point_at_true_anomaly` |
 | `ScenarioLoader` / `ScenarioData` | JSON doğrulama ve taze simülasyon | `load_file`, `parse_text`, `build_simulation()`, `frame_options()`, `visual_style_for_body()`, `default_frame` |
 | `SimulationHost` | Godot yaşam döngüsü, sinyaller | `setup_scenario`, `advance_real_time`, `set_paused`, `set_warp_index`, `reset_scenario` |
 | `OrbitCamera` | Çift duyarlıklı merkez + projeksiyon | `configure`, `world_to_screen`, `screen_to_world`, `pan_by_pixels`, `zoom_at`, `fit_view` |
-| `WorldCanvas` | Çerçeve duyarlı harita ve izler | `bind_scenario`, `cycle_frame`, `set_frame`, `current_frame`, `frame_label`, `on_steps_executed` |
-| `GravityLabHud` | Telemetri, teşhis, efsane, ipuçları | `set_scenario`, `update_telemetry`, `update_system_diagnostics`, `set_frame_label`, `set_warp`, `set_paused` |
+| `WorldCanvas` | Çerçeve duyarlı harita, izler, konik | `bind_scenario`, `cycle_frame`, `set_frame`, `current_frame`, `frame_label`, `on_steps_executed`, `predicted_orbit_points` |
+| `GravityLabHud` | Telemetri, Yörünge, teşhis, efsane, ipuçları | `set_scenario`, `update_telemetry`, `update_orbit_summary`, `update_system_diagnostics`, `set_frame_label`, `set_warp`, `set_paused` |
 | `GravityLab` | Sahne koordinatörü | `_ready`, `_input`, `cycle_view_frame`, sinyal işleyicileri |
 
 ### 4.1 Neden `RigidBody2D` Değil?
@@ -293,7 +297,91 @@ sapması (yüzde, işaretli).
 büyüklüğüdür. Böylece oyuncu, N-cisim pertürbasyonları sürerken bile tanıdık bir
 yörünge telemetrisi görür; sistemin korunum yasaları ayrı blokta izlenir.
 
-### 4.9 Kamera ve Çoklu Cisim Çizimi
+### 4.9 Yörünge Mekaniği ve Konik Tahmin (Aşama 3)
+
+`src/core/orbital/` altındaki üç sınıf saf GDScript'tir ve sahne ağacından
+bağımsızdır:
+
+- **`OrbitalElements`** — bir yörüngenin 2B osculating elemanları: sınıflandırma,
+  `a`, `e`, `p`, `ω`, `ν`, `r_p`, `r_a`, `T`, özgül enerji ve işaretli `h`.
+- **`OrbitalElementsResult`** — `Status.OK`, `Status.RADIAL` veya
+  `Status.INVALID`; hata durumunda `elements == null` ve makine okunur
+  `error_code` bulunur.
+- **`OrbitalMechanics`** — durum vektöründen eleman çıkarma, elemanlardan durum
+  kurma, vis-viva hızı ve konik örnekleme.
+
+Temel formüller (birincil gövdeye göre bağıl `r`, `v`, `μ = G·M_birincil`):
+
+```text
+ε = ½v² − μ/r
+h = r_x v_y − r_y v_x                  (işaretli, m²/s)
+e_vec = (v_y·h/μ − r_x/r, −v_x·h/μ − r_y/r)
+e = |e_vec|,  p = h²/μ
+a = −μ/(2ε)                            (parabolikte ∞, hiperbolikte negatif)
+r_p = p/(1+e),  r_a = a(1+e)            (yalnızca bağlı yörüngede sonlu)
+T = 2π√(a³/μ)                          (yalnızca bağlı yörüngede)
+```
+
+**Açı kuralı:** `ω = atan2(e_y, e_x)` periapsis'in inertial yönüdür.
+`ν`, periapsisten **hareket yönünde** ölçülür:
+
+```text
+geometrik açı = atan2(e × r, e · r)
+ν = sign(h) · geometrik açı
+```
+
+Böylece prograde (`h > 0`) ve retrograde (`h < 0`) yörüngelerde `ν` hareket
+boyunca artar. Durum kurulumu:
+
+```text
+θ = ω + sign(h)·ν
+r = p/(1 + e·cosν)
+v_r = (μ/|h|)·e·sinν
+v = v_r·r̂ + (h/r)·t̂_ccw
+```
+
+`t̂_ccw = (−sinθ, cosθ)` olduğundan `h < 0` iken teğetsel terim saat yönünü
+gösterir. Dairesel yörüngede `ω = 0` kanonik seçilir, `e = 0`, `a = p`,
+`ν = sign(h)·atan2(r_y, r_x)` olur; bu sayede dairesel yörüngeler de gidiş-dönüş
+testini geçer.
+
+**Sınıflandırma ve hata kodları:**
+
+| Koşul | Sonuç |
+|---|---|
+| Konum/hızda NaN veya sonsuz | `INVALID`, `non_finite_state` |
+| `|r| ≤ 0` veya sonlu değil | `INVALID`, `invalid_radius` |
+| `μ ≤ 0` veya sonlu değil | `INVALID`, `invalid_mu` |
+| `|h| ≤ 1×10⁻¹²·√(μr)` | `RADIAL`, `radial_orbit`, `elements = null` |
+| `e ≤ 1×10⁻⁹` | `CIRCULAR` |
+| `|ε| ≤ 1×10⁻¹⁰·(μ/r)` | `PARABOLIC` (`a = r_a = T = ∞`) |
+| `ε < 0` | `ELLIPTIC` |
+| `ε > 0` | `HYPERBOLIC` (`a < 0`, `r_a = T = ∞`) |
+
+Öncelik sırası: sonlu değer → yarıçap → `μ` → açısal momentum → dairesel →
+parabolik → elips/hiperbol. Radyal yörüngede konik elemanlar tanımsız olduğu
+için sonuç `OK` dönmez; çağıran taraf `error_code` ile ne olduğunu bilir.
+
+**Vis-viva:** `v = √(μ(2/r − 1/a))`; `a = ∞` parabolikte `1/a = 0` alınır,
+hiperbolikte negatif `a` doğru sonucu verir. Geçersiz `μ`, `r`, `a = 0` veya
+`NaN` için `NAN` döner.
+
+**Konik örnekleme:** `sample_conic(elements, max_radius_m, segments)` odak
+merkezli noktalar üretir. Bağlı yörüngede `ν` 0'dan `2π`'ye tam bir kapalı tur
+atar. Parabolik/hiperbolikte `r(ν) ≤ max_radius` koşulundan
+`ν_limit = acos((p/max_radius − 1)/e)` bulunur ve eğri
+`[−ν_limit, +ν_limit]` aralığında periapsis çevresinde simetrik örneklenir.
+Noktalar odak-doğrultman denklemini `r = p − e·(r·p̂_peri)` sağlar; bu denklem
+testlerde doğrudan doğrulanır.
+
+**Osculating yörünge:** HUD paneli ve haritadaki tahmini konik, uydunun o anki
+durumundan **yalnızca birincil gövdeye göre** hesaplanır. Gerçek hareket
+N-cisim olduğunda (örneğin Ay'ın uydu üzerindeki gelgit pertürbasyonu) bu
+elemanlar zamanla hafifçe değişir; dairesel başlangıç yörüngesi kısa süre sonra
+çok küçük dış merkezli bir elips olarak görünebilir. Bu bir hata değil,
+osculating elemanların doğasıdır.
+
+### 4.10 Kamera ve Çoklu Cisim Çizimi
 
 `OrbitCamera` projeksiyonu:
 
@@ -333,10 +421,18 @@ ve tüm gövde/gemi konumlarını bu orijine göre çizer. Çerçeveye göre sı
   görünüyorsa gemi izi çizilmez (Dünya çevresinde okunaksız bir halka olmaması
   için); gemi küçük bir işaretçi olarak kalır. Dünya merkezli görünümde tam
   yörünge izi çizilir.
+- **Tahmini yörünge (Aşama 3):** `predicted_orbit_points()`, uydunun birincil
+  gövdeye göre bağıl durumundan `OrbitalMechanics.elements_from_state` ve
+  `sample_conic` ile tam koniği üretir; noktalar birincil gövdenin görünüm
+  çerçevesindeki konumuna eklenir. `_draw_predicted_orbit()`, odak görünüm
+  alanına 120 px'den yakınsa ve koniğin ekrandaki en büyük yarıçapı 18 px'den
+  büyükse ince camgöbeği (`COLOR_TELEMETRY`, alfa 0.52, 1.3 px) bir çizgi
+  çizer. Çizim sırası: gövde izleri → tahmini konik → gemi izi (amber) →
+  gövde ve gemi simgeleri. Böylece geçmiş iz, tahminin üzerine biner.
 - **Etiketler:** Görünüm alanı dışındaki cisimler çizilmez; gemi simgesi
   birincil gövdesine 24 px'den yakınsa yalnızca küçük bir nokta olarak çizilir.
 
-### 4.10 Arayüz
+### 4.11 Arayüz
 
 `GravityLabHud` düğüm ağacını kodla kurar ve iki laboratuvar sahnesi tarafından
 paylaşılır. Tasarım dili `UiTokens` içinde merkezîleştirilmiştir:
@@ -353,17 +449,30 @@ Bölümler:
 - **Sağ üst bilgi:** entegratör/adım açıklaması ve geçerli görünüm çerçevesi
   (`Görünüm: Kütle merkezi / T ile değiştir`).
 - **Telemetri rayı:** görev süresi, irtifa, yörünge yarıçapı, hız, yerçekimi
-  ivmesi, özgül enerji; ardından kompakt **Sistem** teşhis bloğu; dinamik
-  efsane (senaryodaki gövde ve gemiler + yörünge izi); senaryoya özgü alt not.
+  ivmesi, özgül enerji; ardından kompakt **Yörünge** paneli (Sınıf, Apoapsis,
+  Periapsis, Periyot, Dış merkezlik, Yarı-büyük eksen); ardından kompakt
+  **Sistem** teşhis bloğu; iki sütunlu dinamik efsane (senaryodaki gövde ve
+  gemiler + yörünge izi); senaryoya özgü alt not.
 - **Duraklatma bildirimi:** sağ üstte, yalnızca duraklatıldığında.
 - **Alt kontrol çubuğu:** Boşluk, 1–5, Tekerlek, Sağ tık, T, F / R.
 
-Efsane `set_scenario()` çağrıldığında senaryodan yeniden üretilir. Ray
-yüksekliği 1280×720'de 680 px iç alana sığacak şekilde sıkılaştırılmıştır;
-otomatik satır kaydırma kullanılan etiketlerden kaçınılır (Aşama 1'de bu,
+`update_orbit_summary(result)`, `OrbitalElementsResult`'ı Türkçe sınıf adına
+(`Dairesel`, `Elips`, `Parabol`, `Hiperbol`, `Radyal`, `Geçersiz`) ve
+`TelemetryFormat.format_orbit_distance` / `format_period` / `format_decimal_tr`
+ile biçimlenmiş değerlere çevirir. Radyal veya geçersiz sonuçta eski değerler
+temizlenir ve `—` gösterilir. Dış merkezlik 6 ondalıkla yazılır; böylece
+N-cisim pertürbasyonuyla oluşan `0,000004` gibi küçük değerler görünür kalır.
+
+Efsane `set_scenario()` çağrıldığında senaryodan yeniden üretilir ve
+`GridContainer` (2 sütun) içinde tutulur. Aşama 3'te Yörünge paneli eklenirken
+ray bütçesi için telemetri değerleri 21 px'e, satır dikey boşlukları 5 px'e
+indirildi; warp göstergesi 40 px yapıldı ve efsane tek sütundan iki sütuna
+alındı. Rayın asgari yüksekliği 705 px'tir ve 720 px'lik pencereye 15 px
+boşlukla sığar; bu, `test_hud_rail_fits_720p...` entegrasyon testiyle korunur.
+Otomatik satır kaydırma kullanılan etiketlerden kaçınılır (Aşama 1'de bu,
 minimum yüksekliği şişirmişti).
 
-### 4.11 Hata Yönetimi
+### 4.12 Hata Yönetimi
 
 - Senaryo hataları `ScenarioLoadResult.error` içinde birleştirilir; `GravityLab`
   başlangıçta hata varsa `push_error` ile konsola yazar ve tam ekran hata paneli
@@ -374,7 +483,7 @@ minimum yüksekliği şişirmişti).
 
 ## 5. Test Stratejisi
 
-- **Çerçeve:** GUT 9.7.1, headless çalışır. 17 test dosyası, 109 test, 466
+- **Çerçeve:** GUT 9.7.1, headless çalışır. 18 test dosyası, 123 test, 2596
   doğrulama.
 - **Birim testleri:**
   - Aşama 1: `test_vec2d`, `test_fixed_step_accumulator`, `test_gravity_field`,
@@ -385,17 +494,24 @@ minimum yüksekliği şişirmişti).
     kuvvet, sabit gövde, süperpozisyon, çakışık çift, çift potansiyeli),
     `test_nbody_simulation` (10.000 adım momentum, düzgün kütle merkezi
     hareketi, analitik çift enerjisi, teşhis fonksiyonları).
+  - Aşama 3: `test_orbital_mechanics` — dairesel, elips, retrograde elips,
+    hiperbol ve parabol için elemanlar, Kepler bağıntıları, durum gidiş-dönüşü,
+    vis-viva, radyal/dejenere hata kodları ve dört konik sınıfında odak-
+    doğrultman denklemi.
 - **Entegrasyon testleri:**
   - `test_circular_orbit` — Aşama 1, 10 tur enerji/konum kararlılığı.
   - `test_binary_orbit` — sentetik ikili, 100 tur; periyot, enerji, yarıçap,
     momentum ve kütle merkezi.
   - `test_earth_moon_orbit` — gerçek Dünya–Ay senaryosu, `dt = 3600 s` ile 3 tur;
     periyot, enerji, momentum, kütle merkezi.
-  - `test_gravity_lab_scene` — Aşama 1 sahnesi; HUD, girdi eylemleri, tekerlek,
-    sağ tık kaydırma, `F` sığdırma, sıfırlama.
-  - `test_nbody_lab_scene` — Dünya–Ay sahnesi; ilk HUD ve teşhis değerleri,
-    `T` ile üç çerçeve döngüsü, kamera ölçeği değişimi, tüm izlerin güncellenmesi,
-    sıfırlamada varsayılan çerçeveye dönüş, `F` sığdırma.
+  - `test_gravity_lab_scene` — Aşama 1 sahnesi; HUD, Yörünge paneli, tahmini
+    tam konik, girdi eylemleri, tekerlek, sağ tık kaydırma, `F` sığdırma,
+    sıfırlama.
+  - `test_nbody_lab_scene` — Dünya–Ay sahnesi; ilk HUD, Yörünge paneli ve
+    teşhis değerleri, `T` ile üç çerçeve döngüsü, kamera ölçeği değişimi, tüm
+    izlerin güncellenmesi, sıfırlamada varsayılan çerçeveye dönüş, `F` sığdırma,
+    çerçeveye göre birincil merkezli tahmini konik, 720p ray yükseklik koruması
+    ve radyal/geçersiz sonuçta panelin temizlenmesi.
 - **Yaklaşım:** Kırmızı → yeşil → temizle. Yeni davranış için önce başarısız
   test yazılır. Testler gerçek nesnelerle çalışır; sabit ivme testindeki küçük
   `GravityField` alt sınıfı dışında mock yoktur.
@@ -422,16 +538,25 @@ minimum yüksekliği şişirmişti).
 | Sabit adım + accumulator + tamsayı warp | Değişken `delta` ile fizik | Determinizm, doğruluk; zaman hızı adım boyutunu değiştirmez |
 | Programatik HUD | Büyük `.tscn` | Hızlı evrim, kolay test, küçük sahne dosyası |
 | Açık `ScenarioLoadResult` | `assert` / sessiz varsayılan | Kullanıcıya anlamlı hata; release'de kaybolmaz |
+| Açık `OrbitalElementsResult` | NaN'lı elemanlar; istisna | Radyal/dejenere durumlar açık hata koduyla ayrılır; UI eski değerleri temizler |
+| 2B yörünge matematiği saf statik modül | Sınıf hiyerarşisi / Godot Physics | Formüller izole, hızlı ve doğrudan test edilebilir; Phase 4 ve 8 yeniden kullanır |
+| Gerçek anomali hareket yönünde | Yalnızca prograde varsayımı | Retrograde yörüngelerde işaretli `h` ile doğru gidiş-dönüş |
+| Osculating konik birincil gövdeye göre | Tüm N-cisim tahmini | Hızlı, öğretici ve mevcut iki-cisim matematiğiyle tutarlı; pertürbasyonu dürüstçe yansıtır |
+| Tahmin camgöbeği, geçmiş iz amber | Tek renk / tek çizgi | Geçmiş ile tahmin görsel olarak ayrılır; iz tahminin üzerine biner |
+| Yörünge paneli için ray sıkıştırma | Rayı büyütmek / paneli haritaya koymak | 1280×720 bütçesi korunur; okunabilirlik 21 px değer + 11 px kompakt satırlarla dengelenir |
 | Otomatik yükleme (autoload) yok | Global servisler | Gizli bağımlılık yok; bileşenler açıkça enjekte edilir |
 
 ## 7. Genişletme Noktaları
 
-- **Yörünge elemanları (Aşama 3):** `src/core/orbital/` altında saf fonksiyonlar;
-  birincil gövdeye göre durum vektöründen `a, e, ω, ν, Ap/Pe, periyot` türetir.
-  `WorldCanvas` tahmini konik kesiti çizebilir; HUD'a satır eklenir.
 - **Analitik yayılım (Aşama 4):** `Simulation` içinde "serbest uçuş" ve "itki"
   ayrımı; `SimulationHost` olaylara duyarlı zaman programlayıcısı kazanır.
   Dünya–Ay gibi uzun periyotlu sistemlerde yüksek zaman hızı burada açılır.
+  `OrbitalMechanics.elements_from_state` ve `state_from_elements` Kepler
+  yayılımının başlangıç ve bitiş durumlarını kurmak için doğrudan kullanılabilir;
+  `sample_conic` de yeni konik türlerini çizmeye hazırdır.
+- **Manevra düğümleri (Aşama 8):** Δv sonrası yeni hız vektörü
+  `elements_from_state`'e verilerek yeni yörünge anında hesaplanabilir; Hohmann
+  testleri `vis_viva_speed` ve eleman bağıntılarıyla doğrulanabilir.
 - **Parçalar ve araç derleme (Aşama 9–13):** `data/parts/*.json` →
   `PartCatalog`; `VehicleBlueprint.build()` → kütle, atalet, kaynaklar ve
   itki yetenekleri taşıyan `VehicleState`. Gemilerin kütlesi geldiğinde
@@ -446,14 +571,22 @@ minimum yüksekliği şişirmişti).
 - **Sunum:** Yeni görseller `WorldCanvas`'a yeni gövde stilleri/çizim katmanları
   olarak eklenir; çekirdek durumu asla değiştirmez.
 
-## 8. Aşama 2'nin Bilinen Sınırları
+## 8. Aşama 3'ün Bilinen Sınırları
 
 - Gemiler kütlesiz test parçacıklarıdır; gök cisimlerini çekmez, itki üretmez.
 - Çerçeveler yalnızca dönmeyen inertial çerçevelerdir; yüzey/dönme yok.
 - Analitik yayılım yoktur; Dünya–Ay gibi uzun periyotlu hareketler `dt = 1 s`
   ve en fazla `10.000×` hızla sınırlıdır (tam Ay turu `10.000×`'te yaklaşık
   236 gerçek saniye sürer). Aşama 4 bunu çözecek.
-- Yörünge elemanları, konik kesit çizimi ve manevra düğümleri henüz yok.
+- Yörünge elemanları yalnızca iki cisimli (osculating) yaklaşımdır; çoklu gövde
+  pertürbasyonları, güneş basıncı vb. elemanlara dahil edilmez. Çizilen konik
+  bu yüzden gerçek N-cisim yoluyla zamanla hafifçe ayrışabilir.
+- Radyal yörüngelerde konik eleman tanımlı değildir; HUD `Radyal` ve `—`
+  gösterir, harita tahmini konik çizmez.
+- Sistem görünümünde ekranda 18 px'den küçük kalan tahmini konikler ve gemi
+  izleri çizilmez; yakınlaşınca görünür.
+- Manevra düğümleri, Δv planlama, yörünge yayılımıyla karşılaşma tahmini henüz
+  yoktur (Aşama 4 ve 8).
 - Görünüm çerçevesi değiştirilince yörünge izleri sıfırlanır; geçmiş farklı
   çerçevelere otomatik dönüştürülmez.
 - Sistem görünümünde küçük cisimler için görsel taban yarıçapı kullanılır;

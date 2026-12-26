@@ -104,6 +104,53 @@ değiştirebiliyoruz.
 
 ---
 
+## Aşama 3 — Yörünge Elemanları ve Konik Kesit Tahmini (26 Aralık 2026)
+
+**Tek cümlelik özet:** Bağıl konum ve hızdan 2B Kepler elemanlarını çıkardık,
+yörüngeleri konik kesit olarak sınıflandırıp örnekledik ve bunları HUD Yörünge
+paneline ve haritadaki camgöbeği tahmini yörünge çizgisine bağladık.
+
+### Öğrendiğimiz/kullandığımız kavramlar
+
+| Kavram | Bu projedeki karşılığı | Neden önemli? |
+|---|---|---|
+| Özgül enerji ve açısal momentum | `ε = ½v² − μ/r`, `h = r_x v_y − r_y v_x` | Yörüngenin boyutunu ve açısal momentumunu belirleyen iki korunumlu nicelik |
+| Dış merkezlik vektörü | `e_vec = (v_y·h/μ − r_x/r, −v_x·h/μ − r_y/r)` | `e` büyüklüğü ve periapsis yönünü tek vektörde taşır |
+| Konik sınıflandırma | `CIRCULAR`, `ELLIPTIC`, `PARABOLIC`, `HYPERBOLIC` | Enerji işareti + `e` eşiği; parabolikte bağıl enerji toleransı |
+| Kepler yörünge denklemi | `r(ν) = p/(1+e·cosν)` | Dört konik sınıfını da tanımlayan tek kutupsal denklem |
+| Periapsis argümanı ve gerçek anomali | `ω`, `ν`; `ν = sign(h)·atan2(e×r, e·r)` | 2B'de yönelim; retrograde için işaret düzeltmesi |
+| Durum ↔ eleman dönüşümü | `elements_from_state`, `state_from_elements` | Gidiş-dönüş testi iki gösterimin eşdeğerliğini kanıtlar |
+| Kanonik dairesel elemanlar | `ω=0`, `e=0`, `a=p`, `ν=sign(h)·θ` | `e=0` tekilliğini giderir, dairesel yörüngede gidiş-dönüş sağlar |
+| Vis-viva | `vis_viva_speed(μ, r, a)` | Enerji-hız bağıntısı; `a=∞` kaçış hızını verir |
+| Odak-doğrultman özelliği | `r = p − e·(r·p̂_peri)` | Çizilen konik noktalarının doğruluğunu bağımsız doğrular |
+| Açık sonuç ve hata kodları | `OrbitalElementsResult`: `OK`, `RADIAL`, `INVALID` | Radyal/dejenere durumlarda NaN'lı eleman yerine açık hata |
+| Osculating elemanlar | HUD Yörünge paneli, camgöbeği konik | N-cisim pertürbasyonu elemanları hafifçe değiştirir; bu doğru fiziktir |
+| Tahmin ile geçmişi ayırma | Camgöbeği ince konik / amber kalın iz | Görsel kodlama: ne olacağı ile ne olduğu ayrı okunur |
+| Bağımsız test üreteci | `_solve_kepler_state` testte ayrı formüllerle | Üretim koduyla aynı hatayı paylaşıp yanlış yeşil vermeyi önler |
+| Arayüz bütçesi | Ray 705 px ≤ 720 px; 2 sütunlu efsane, 21 px değerler | Yeni panel eklerken düzeni taşırmamak ve testle korumak |
+| Görsel QA | Ekran görüntüsünde `Elips` + `e=0,000004` tutarlılığı | 5 ondalık gizliyordu; 6 ondalık pertürbasyonu görünür kıldı |
+
+### Kendini kontrol et
+
+1. Dairesel yörüngede neden `ε = −½v² = −μ/(2r)` olur?
+2. `e_vec` neden periapsis yönünü gösterir ve kapalı yörüngede neden sabittir?
+3. `ε = 0` tam olarak yakalanamıyorsa parabolik sınıflandırmayı nasıl yaparız?
+4. Retrograde harekette `ν`'yi `sign(h)` ile düzeltmezsek durum kurulumu neden
+   yanlış çıkar?
+5. Odak-doğrultman denklemi ile kutupsal `r(ν)` denklemi arasındaki bağ nedir?
+6. Uydu yörüngesi başlangıçta daireselken neden bir süre sonra `Elips`,
+   `e = 0,000004` görünür? Bu bir hata mıdır?
+7. Hiperbol örneklemesinde `ν_limit` seçimi hangi iki hatayı (sonsuz yarıçap ve
+   eksik yay) birlikte önler?
+
+### Sonraki aşama için merak
+
+- Belirli bir süre sonra uydunun nerede olacağını, adım adım entegrasyon
+  yapmadan yalnızca elemanlardan nasıl bulabiliriz? Kepler denklemini çözmek
+  neden gerekiyor?
+
+---
+
 ## Şablon (sonraki aşamalar için)
 
 ```markdown
